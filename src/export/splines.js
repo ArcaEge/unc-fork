@@ -102,29 +102,28 @@ export function helixPoint({ centre, major, minor, pitch, axis, taper }, t, away
     return add(centre, add(scale(spoke, 1 + (taper * t) / TURN + away), add(scale(pitch, t / TURN), scale(axis, along))));
 }
 
-function helixSlope({ major, minor, pitch, taper }, t, away = 0) {
-    const spoke = add(scale(major, Math.cos(t)), scale(minor, Math.sin(t)));
-    const round = sub(scale(minor, Math.cos(t)), scale(major, Math.sin(t)));
-    return add(scale(round, 1 + (taper * t) / TURN + away), scale(add(pitch, scale(spoke, taper)), 1 / TURN));
-}
-
-// Cubic pieces of about 8 degrees, which leave the helix by a millionth of its
-// radius.
-const PIECE = TURN / 45;
+// A smooth cubic with a knot about every 10 degrees, which leaves the helix by
+// three millionths of its radius at most. A wave carried by points evenly along
+// it comes out `less` as high, so they are put that much further out; and what
+// grows as it goes lags behind by `late`, which is made up for too.
+const PIECE = TURN / 36;
 function helixPieces(helix, from, to, away, along) {
+    const { centre, major, minor, pitch, axis, taper } = helix;
     const count = Math.max(1, Math.ceil((to - from) / PIECE - 1e-9));
     const step = (to - from) / count;
-    const knots = [from];
-    const points = [[...helixPoint(helix, from, away, along), 1]];
-    for (let k = 0; k < count; k++) {
-        const [a, b] = [from + step * k, from + step * (k + 1)];
-        knots.push(a, a, a);
-        points.push([...add(helixPoint(helix, a, away, along), scale(helixSlope(helix, a, away), step / 3)), 1]);
-        points.push([...sub(helixPoint(helix, b, away, along), scale(helixSlope(helix, b, away), step / 3)), 1]);
-        points.push([...helixPoint(helix, b, away, along), 1]);
-    }
-    knots.push(to, to, to, to);
-    return { degree: 3, knots, points };
+    const less = (2 + Math.cos(step)) / 3;
+    const late = Math.sin(step) * step / 3 / less;
+    const knots = Array.from({ length: count + 7 }, (_, k) => from + step * (k - 3));
+    const points = Array.from({ length: count + 3 }, (_, k) => {
+        const t = from + step * (k - 1);
+        const [cos, sin] = [Math.cos(t), Math.sin(t)];
+        const grown = 1 + (taper * t) / TURN + away;
+        const lag = (taper * late) / TURN;
+        const spoke = add(scale(major, grown * cos + lag * sin), scale(minor, grown * sin - lag * cos));
+        return [...add(centre, add(scale(spoke, 1 / less), add(scale(pitch, t / TURN), scale(axis, along)))), 1];
+    });
+    // It starts and ends where the run does.
+    return trimmed({ degree: 3, knots, points }, from, to);
 }
 export const helixCurve = (helix, from, to) => helixPieces(helix, from, to, 0, 0);
 

@@ -40,8 +40,11 @@ export function historyCrew() {
         }
     });
 
-    // Steps are near each other by their place among the states.
+    // Steps are near each other by their place among the states. (Without a
+    // history there are none to go back to, and nothing is kept: an assembly's
+    // files would come to gigabytes.)
     const shelfOf = (states) => {
+        if (states.every((number) => number === null)) return { has: () => false, set() {} };
         const places = new Map(states.map((number, k) => [number, k]));
         return kept.shelf((number) => places.get(number) ?? 0);
     };
@@ -104,8 +107,7 @@ export function historyCrew() {
         await ready();
         const at = readBrepHistory(bytes, { keep: false });
         if (at) return { states: at.states, state: newestOnly(async (number) => at(number), shelfOf(at.states)), ahead() {}, shape: async (number, k) => at.shape(number, k) };
-        const bodies = readBrepBodies(bytes);
-        return { states: [null], state: async () => bodies, ahead() {}, shape: async (number, k) => readBrepShape(bytes, k) };
+        return { states: [null], state: newestOnly(async () => readBrepBodies(bytes), shelfOf([null])), ahead() {}, shape: async (number, k) => readBrepShape(bytes, k) };
     }
     // Copies of a component have one history between them, and so have those of
     // a linked design that was read again: it is by where in the file it is.

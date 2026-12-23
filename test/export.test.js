@@ -6,7 +6,8 @@ import { createUnc } from '../src/index.js';
 import { giveExact } from '../src/core/exact.js';
 import { mended } from '../src/export/facets.js';
 import { joinShapes } from '../src/export/kernel-shape.js';
-import { pinchedSurface, sweptSurface } from '../src/export/splines.js';
+import { measureOf, moveBetween } from '../src/export/same.js';
+import { helixCurve, helixPoint, pinchedSurface, splinePoint, sweptSurface } from '../src/export/splines.js';
 import { readBrepShape } from '../src/formats/freecad/brep-shape.js';
 import { massOf, sameMass } from '../src/core/mass.js';
 import { stlBox, threemfBox } from './files.js';
@@ -271,6 +272,94 @@ test('makes one that can\'t be written as it is of flat faces', async () => {
         assert.deepEqual(made.flat, [body]);
         assert.equal((await made.blob.text()).match(/ADVANCED_FACE\(/g).length, 10);
     }
+});
+
+// A shape or some triangles, turned by `angle` round z and then moved.
+const spun = (angle, [x, y, z]) => (p) => [p[0] * Math.cos(angle) - p[1] * Math.sin(angle) + x, p[0] * Math.sin(angle) + p[1] * Math.cos(angle) + y, p[2] + z];
+function movedShape(shape, move) {
+    const none = move([0, 0, 0]);
+    const turn = (v) => move(v).map((c, k) => c - none[k]);
+    const curve = ({ centre, major, minor, ...rest }) => ({ ...rest, centre: move(centre), major: turn(major), minor: turn(minor) });
+    const surface = (one) => Object.fromEntries(Object.entries(one).map(([key, value]) => [key, !Array.isArray(value) ? value : key === 'centre' || key === 'point' ? move(value) : turn(value)]));
+    return {
+        vertices: shape.vertices.map(move),
+        edges: shape.edges.map((edge) => ({ ...edge, curve: curve(edge.curve) })),
+        shells: shape.shells.map((shell) => ({ ...shell, faces: shell.faces.map((face) => ({ ...face, surface: surface(face.surface) })) })),
+    };
+}
+const movedMesh = (triangles, move) => Float32Array.from(Array.from({ length: triangles.length / 3 }, (_, k) => move([...triangles.subarray(k * 3, k * 3 + 3)])).flat());
+
+test('writes a part that is there several times once, and places it', async () => {
+    const design = await unc.open(new Blob([stlBox([1, 1, 1])]), { name: 'box.stl' });
+    const [box] = all(design);
+    const pin = (name, color, move) => ({ name, bodies: [
+        giveExact({ name: 'Rod', color, triangles: movedMesh(drum(), move) }, async () => movedShape(cylinder(), move)),
+        { ...box, name: 'Head', color: [0, 0, 1], triangles: movedMesh(box.triangles, (p) => move([p[0] + 3, p[1], p[2]])) },
+    ] });
+    const places = [[0, [0, 0, 0]], [1, [20, 0, 0]], [2, [0, 20, 5]], [3, [0, 40, 0]]].map((one) => spun(...one));
+    const parts = [pin('Pin', [1, 0, 0], places[0]), pin('Pin', [1, 0, 0], places[1]), pin('Pin (1)', [1, 0, 0], places[2]), pin('Pin', [0, 1, 0], places[3])];
+    const made = await design.export(parts, 'step');
+    const text = await made.blob.text();
+    const count = (entity) => text.match(new RegExp(`[= ]${entity}\\(`, 'g'))?.length || 0;
+    assert.equal(count('CYLINDRICAL_SURFACE'), 1);
+    assert.equal(count('CLOSED_SHELL'), 2);
+    // One product for each name and colour, and one for the whole.
+    assert.equal(count('PRODUCT'), 4);
+    assert.equal(count('NEXT_ASSEMBLY_USAGE_OCCURRENCE'), 4);
+    assert.deepEqual([count('STYLED_ITEM'), count('COLOUR_RGB')], [6, 3]);
+    // Each copy's flat body is told of.
+    assert.deepEqual(made.flat, parts.map(({ bodies }) => bodies[1]));
+    const back = await again(made);
+    const holding = back.components.filter(({ bodies }) => bodies.length);
+    assert.deepEqual(holding.map(({ name }) => name), ['Pin', 'Pin', 'Pin (1)', 'Pin']);
+    holding.forEach(({ bodies }, k) => {
+        const { volume, centre } = massOf([bodies[0].triangles]);
+        near(volume, 2 * Math.PI, 0.12);
+        places[k]([0, 0, 1]).forEach((v, a) => near(centre[a], v, 0.001));
+        massOf([bodies[1].triangles]).centre.forEach((v, a) => near(v, massOf([parts[k].bodies[1].triangles]).centre[a], 0.001));
+    });
+});
+
+test('tells a part from its mirror image, and from one a little longer', () => {
+    // Four corners that no turn puts on their mirror image.
+    const corners = [[0, 0, 0], [3, 0, 0], [0, 2, 0], [0, 0, 1]];
+    const mesh = (move) => [measureOf({ shape: null, triangles: Float32Array.from([[0, 2, 1], [0, 1, 3], [0, 3, 2], [1, 2, 3]].flat().flatMap((k) => move(corners[k]))) })];
+    const still = mesh((p) => p);
+    const move = spun(0.7, [5, -3, 2]);
+    const { turn, shift } = moveBetween(still, mesh(move));
+    [0, 1, 2].forEach((a) => { near(shift[a], [5, -3, 2][a], 1e-5); near(turn[0][a], [Math.cos(0.7), Math.sin(0.7), 0][a], 1e-5); });
+    assert.equal(moveBetween(still, mesh(([x, y, z]) => [-x, y, z])), null);
+    assert.equal(moveBetween(still, mesh(([x, y, z]) => [x * 1.001, y, z])), null);
+    // Shapes too: a rod, and a wider one with its ends in the same places.
+    const rod = [measureOf({ shape: cylinder() })];
+    const other = cylinder();
+    other.shells[0].faces[2].surface.major = [1.001, 0, 0];
+    assert.ok(moveBetween(rod, [measureOf({ shape: movedShape(cylinder(), move) })]));
+    assert.equal(moveBetween(rod, [measureOf({ shape: other })]), null);
+});
+
+test('keeps a thread within a few millionths of its radius', () => {
+    for (const taper of [0, 0.05, -0.2]) {
+        const helix = { centre: [1, 2, 3], major: [2, 0, 0], minor: [0, 2, 0], pitch: [0, 0, 0.4], axis: [0, 0, 1], taper };
+        const spline = helixCurve(helix, -1, 12);
+        for (let t = -1; t <= 12; t += 0.01) {
+            const [p, q] = [splinePoint(spline, t), helixPoint(helix, t)];
+            assert.ok(Math.hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2]) < 4e-6 * 2);
+        }
+    }
+});
+
+test('leaves nothing behind of a shape that turns out to be wrong', async () => {
+    const design = await unc.open(new Blob([stlBox([1, 1, 1])]), { name: 'box.stl' });
+    const broken = cylinder();
+    // An edge whose curve is somewhere else, met after others were written.
+    broken.edges[1].curve = { kind: 'spline', degree: 1, knots: [0, 0, 7, 7], points: [[9, 9, 9, 1], [9, 9, 8, 1]] };
+    const made = await design.export([{ name: 'Pins', bodies: [giveExact({ name: 'Dowel', triangles: drum() }, async () => broken)] }], 'step');
+    assert.equal(made.flat.length, 1);
+    const text = await made.blob.text();
+    assert.ok(!/CIRCLE\(/.test(text));
+    const ids = [...text.matchAll(/^#(\d+)=/gm)].map(([, id]) => Number(id));
+    assert.deepEqual(ids, ids.map((_, k) => k + 1));
 });
 
 test('writes 3MF with names and colours, and STL', async () => {

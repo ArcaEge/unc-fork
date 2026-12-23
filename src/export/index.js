@@ -25,7 +25,8 @@ export async function exportBodies(design, parts, format, { name = design.name |
     const list = parts.map((part) => ({
         name: part.name || name,
         bodies: part.bodies.map((body) => {
-            const one = { name: body.name || 'Body', color: body.color || null, colors: body.colors || null, triangles: body.triangles, shape: null };
+            // (A copy's triangles are worked out for whoever reads them.)
+            const one = { name: body.name || 'Body', color: body.color || null, colors: body.colors || null, shape: null, get triangles() { return body.triangles; } };
             given.set(one, body);
             return one;
         }),
