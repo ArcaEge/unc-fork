@@ -1,7 +1,7 @@
 // Volume, centre, area and mass from a body's triangles, in centimetres and
 // grams.
 
-import { add, at, cross, dot, lengthSq, scale } from '../core/vectors.js';
+import { add, at, cross, dot, scale } from '../core/vectors.js';
 import { triangleArea } from './faces.js';
 
 function boxOf(values) {
@@ -16,6 +16,64 @@ function boxOf(values) {
     return { min, max };
 }
 
+// Numbers for the corners of a mesh, `count` of them, that are the same where
+// their places are, to within `step`. (A big part has a million corners, and
+// text for each, to look them up by, takes seconds.)
+function cornersOf(triangles, count, step) {
+    const size = tableFor(count);
+    const table = new Int32Array(size).fill(-1);
+    const places = new Float64Array(count * 3);
+    const corners = new Int32Array(count);
+    let found = 0;
+    for (let k = 0; k < count; k++) {
+        // (Adding 0 makes one zero of the two there are.)
+        const x = Math.round(triangles[k * 3] / step) + 0;
+        const y = Math.round(triangles[k * 3 + 1] / step) + 0;
+        const z = Math.round(triangles[k * 3 + 2] / step) + 0;
+        let at = mix(mix(mix(0, x), y), z) & (size - 1);
+        for (; table[at] >= 0; at = (at + 1) & (size - 1)) {
+            const p = table[at] * 3;
+            if (places[p] === x && places[p + 1] === y && places[p + 2] === z) break;
+        }
+        if (table[at] < 0) {
+            places[found * 3] = x;
+            places[found * 3 + 1] = y;
+            places[found * 3 + 2] = z;
+            table[at] = found++;
+        }
+        corners[k] = table[at];
+    }
+    return corners;
+}
+// At least twice as many places as things, a power of two.
+const tableFor = (count) => 2 ** Math.ceil(Math.log2(Math.max(count, 8) * 2));
+const mix = (hash, value) => {
+    const h = Math.imul(hash ^ (value | 0) ^ Math.imul((value / 4294967296) | 0, 0x9e3779b1), 0x85ebca6b);
+    return h ^ (h >>> 15);
+};
+
+// Whether every edge between corners is used an even number of times.
+function isClosed(corners) {
+    const size = tableFor(corners.length);
+    const table = new Float64Array(size).fill(-1);
+    const odd = new Uint8Array(size);
+    let left = 0;
+    for (let k = 0; k + 2 < corners.length; k += 3) {
+        for (let e = 0; e < 3; e++) {
+            const p = corners[k + e];
+            const q = corners[k + (e + 1) % 3];
+            if (p === q) continue;
+            const edge = Math.min(p, q) * corners.length + Math.max(p, q);
+            let at = mix(mix(0, p < q ? p : q), p < q ? q : p) & (size - 1);
+            while (table[at] >= 0 && table[at] !== edge) at = (at + 1) & (size - 1);
+            table[at] = edge;
+            odd[at] ^= 1;
+            left += odd[at] ? 1 : -1;
+        }
+    }
+    return left === 0;
+}
+
 // A mesh's volume and centroid in its own coordinates, treating it as solid
 // and evenly dense: the volume-weighted centroid of the tetrahedra its
 // triangles make with the origin. That only holds for a closed mesh, so it
@@ -26,28 +84,19 @@ export function massOf(triangles) {
     const middle = min[0] > max[0] ? [0, 0, 0] : scale(add(min, max), 0.5);
     let reach = 0;
     for (let k = 0; k + 2 < triangles.length; k += 3) {
-        reach = Math.max(reach, lengthSq([middle[0] - triangles[k], middle[1] - triangles[k + 1], middle[2] - triangles[k + 2]]));
+        const [x, y, z] = [middle[0] - triangles[k], middle[1] - triangles[k + 1], middle[2] - triangles[k + 2]];
+        reach = Math.max(reach, x * x + y * y + z * z);
     }
     const step = (Math.sqrt(reach) || 1) * 1e-5;
-    const key = (k) => `${Math.round(triangles[k] / step)},${Math.round(triangles[k + 1] / step)},${Math.round(triangles[k + 2] / step)}`;
     let centroid = [0, 0, 0];
-    const edges = new Map();
     let volume = 0;
     for (let k = 0; k + 8 < triangles.length; k += 9) {
         const [a, b, c] = [at(triangles, k), at(triangles, k + 3), at(triangles, k + 6)];
         const v = dot(a, cross(b, c)) / 6;
         volume += v;
         centroid = add(centroid, scale(add(add(a, b), c), v / 4));
-        const keys = [key(k), key(k + 3), key(k + 6)];
-        for (let e = 0; e < 3; e++) {
-            const [p, q] = [keys[e], keys[(e + 1) % 3]];
-            if (p === q) continue;
-            const edge = p < q ? `${p}|${q}` : `${q}|${p}`;
-            edges.set(edge, (edges.get(edge) || 0) + 1);
-        }
     }
-    let closed = Math.abs(volume) > 1e-12;
-    for (const uses of edges.values()) if (uses % 2) { closed = false; break; }
+    const closed = Math.abs(volume) > 1e-12 && isClosed(cornersOf(triangles, Math.floor(triangles.length / 9) * 3, step));
     if (closed) centroid = scale(centroid, 1 / volume);
     return { volume: Math.abs(volume), centroid, closed };
 }
