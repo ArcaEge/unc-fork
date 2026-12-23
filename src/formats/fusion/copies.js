@@ -15,7 +15,7 @@ const moved = new WeakMap();
 const at = (body) => moved.get(body) || STILL;
 
 // The matrix that undoes a rotation and a move.
-function undo(m) {
+export function undo(m) {
     const back = (x, y, z) => [0, 4, 8].map((c) => -(m[c] * x + m[c + 1] * y + m[c + 2] * z));
     return [m[0], m[4], m[8], 0, m[1], m[5], m[9], 0, m[2], m[6], m[10], 0, ...back(m[12], m[13], m[14]), 1];
 }

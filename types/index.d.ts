@@ -145,6 +145,11 @@ export interface Component {
     hidden: string[];
     planes?: { name: string; fill: Float32Array; outline: Float32Array }[];
     parent?: number | null;
+    /**
+     * Hidden when the file was saved, and so what is inside it is too. A
+     * viewer should start with it switched off.
+     */
+    off?: boolean;
 }
 export interface Body {
     name: string | null;

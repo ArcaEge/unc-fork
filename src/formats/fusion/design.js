@@ -6,11 +6,11 @@ import { isUnpainted, paintBodies, readAppearances, readAssetNames } from './app
 import { designEntries, entryEnding, findUtf16 } from './bytes.js';
 import { nameComponentSketches, nameComponents, readComponents } from './components.js';
 import { describeFaces, drawHiddenBodies, readBreps } from './exact.js';
-import { copyBody } from './copies.js';
+import { copyBody, undo } from './copies.js';
 import { exactEntry, lookOf, readHistoryOf } from './history.js';
 import { bodyRecords, nameBodies, nameSketches, readBodies, readBodyRecords, readRootName, readUpAxis } from './names.js';
 import { copyGroup, multiply, placeComponent, readScene } from './scene.js';
-import { drawExact, PLACE, readLinks, readOccurrences, rigidAt } from './undrawn.js';
+import { drawExact, PLACE, readInside, readLinks, readOccurrences, readOff, rigidAt, sorted } from './undrawn.js';
 import { attachParameters, inOrder, readParameters, readTimeline } from './timeline.js';
 
 const utf8 = new TextDecoder();
@@ -186,6 +186,7 @@ export async function readDesign(bytes) {
             const colour = place.look && appearances.colours.get(place.look);
             if (colour?.rgb) place.paint = { rgb: colour.rgb, name: appearances.lookNames.get(appearances.looks.get(place.look)) || null };
         }
+        if (bulk) says.set(components, { inside: new Map(readInside(bulk).map(({ own, inner, matrix }) => [`${own} in ${inner}`, matrix])), off: readOff(bulk) });
         looks.colour = (id) => (id && appearances.colours.get(id)?.rgb) || null;
         looks.paint = (body) => paintBodies([{ bodies: [body] }], appearances);
         // Only a design with one physical material says which density every
@@ -207,6 +208,54 @@ export async function readDesign(bytes) {
         upAxis: bulk ? readUpAxis(bulk) : null,
     };
 }
+
+// What a design says of what is inside the ones it links to, by its components.
+const says = new WeakMap();
+// Where each component is in its own file: its id there, and the occurrences it
+// is in, the outermost first.
+const ways = new WeakMap();
+function findWays(components) {
+    components.forEach((component, k) => {
+        const outer = component.parent === null || component.parent === undefined || component.parent === k ? [] : ways.get(components[component.parent])?.chain || [];
+        const own = component.occurrence ?? Number(String(component.instance ?? '').split('/').pop());
+        ways.set(component, { id: component.component?.id ?? component.componentId ?? null, chain: k && own ? [...outer, own] : outer });
+    });
+}
+
+function copyComponent(component) {
+    const copy = { ...copyGroup({ ...component, bodies: [] }), bodies: component.bodies.map((body) => copyBody(body)) };
+    ways.set(copy, ways.get(component));
+    return copy;
+}
+
+// Puts what is inside a design just linked, from `first` on, where the design
+// that links it has it, and what is in that with it. It can have moved a part
+// of the other by itself, or hidden it.
+function settleInside(design, first) {
+    const { inside, off } = says.get(design.components) || {};
+    if (!inside) return;
+    const { components } = design;
+    const link = ways.get(components[first]).chain;
+    const own = sorted(link);
+    const moves = new Map();
+    for (let k = first; k < components.length; k++) {
+        const component = components[k];
+        const { id, chain } = ways.get(component);
+        const hidden = off.get(chain.join());
+        if (hidden !== undefined && (hidden || component.off)) component.off = hidden;
+        const to = k > first && inside.get(`${own} in ${sorted([id, ...chain.slice(link.length)])}`);
+        let move = moves.get(component.parent) || null;
+        if (to) {
+            move = multiply(to, undo(component.matrix || STILL));
+            if (move.every((v, j) => Math.abs(v - STILL[j]) < 1e-6)) move = null;
+        }
+        if (!move) continue;
+        moves.set(k, move);
+        placeComponent(component, move);
+        component.matrix = multiply(move, component.matrix || STILL);
+    }
+}
+const STILL = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
 
 // How many times a linked design with a history can be placed and still be read
 // again for each.
@@ -243,6 +292,7 @@ async function readReferences(entries) {
 // it, with its version. Returns the names of the designs placed.
 export async function placeReferences(design, bytes, entries, names, { placed = new Set(), inside = [], left = { reads: MOST_READ } } = {}) {
     if (!design.components) return placed;
+    findWays(design.components);
     const own = designEntries(listZip(bytes));
     const segment = segmentIn(own);
     const references = (await readReferences(own)).filter(({ file }) => entries.has(file) && !inside.includes(file));
@@ -291,7 +341,7 @@ export async function placeReferences(design, bytes, entries, names, { placed = 
             for (let k = 1; k < places.length; k++) {
                 designs.push(again ? await read(file, bytesOf) : {
                     ...first, copyOf: first,
-                    components: first.components.map((component) => ({ ...copyGroup({ ...component, bodies: [] }), bodies: component.bodies.map((body) => copyBody(body)) })),
+                    components: first.components.map(copyComponent),
                     timeline: few ? first.timeline : [], exactFaces: null, brepHistory: null, componentHistories: null,
                 });
             }
@@ -323,7 +373,10 @@ export async function placeReferences(design, bytes, entries, names, { placed = 
 // placed, its root inside the component `parent` (by place in the list).
 function placeLink(design, referenced, { at, occurrence, matrix, parent, name, off }) {
     const first = design.components.length;
+    const link = [...(ways.get(design.components[parent])?.chain || []), occurrence];
     referenced.components.forEach((component, k) => {
+        const { id, chain } = ways.get(component);
+        ways.set(component, { id, chain: [...link, ...chain] });
         if (matrix) {
             placeComponent(component, matrix);
             component.matrix = component.matrix ? multiply(matrix, component.matrix) : matrix;
@@ -339,6 +392,7 @@ function placeLink(design, referenced, { at, occurrence, matrix, parent, name, o
         component.instance = undefined;
     });
     design.components.push(...referenced.components);
+    settleInside(design, first);
     design.hiddenBodies.push(...(referenced.hiddenBodies || []));
     // Where the root names it, so its insert step can be found; its
     // components, and its own design for its timeline and history.
