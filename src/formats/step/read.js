@@ -4,6 +4,7 @@ import { design } from '../../core/bodies.js';
 import { bodyFrom } from '../../kernels/shared.js';
 import { FINENESS } from '../../occt/mesher.js';
 import { igesDetails, stepDetails, stepText } from './details.js';
+import { asWritten } from './numbers.js';
 import { meshInPieces } from './pieces.js';
 import { turns } from './turns.js';
 import { nothing, stepUpAxis } from './up.js';
@@ -90,7 +91,7 @@ function bodyMaker() {
         const body = bodyFrom([m], TO_CM);
         body.name = stepText(m.name);
         // A colour per face where the file gives them, else the part's own.
-        const faceColours = m.faceColors.map((c) => c || m.color);
+        const faceColours = m.faceColors.map((c) => asWritten(c || m.color));
         if (faceColours.some(Boolean) && new Set(faceColours.map(String)).size > 1) {
             body.colors = new Float32Array(body.triangles.length);
             faceColours.forEach((rgb, f) => {
@@ -99,7 +100,7 @@ function bodyMaker() {
                 for (let v = from; v < to; v += 3) body.colors.set(rgb || [0.63, 0.63, 0.63], v);
             });
         } else if (faceColours[0] || m.color) {
-            body.color = faceColours[0] || m.color;
+            body.color = faceColours[0] || asWritten(m.color);
         }
         made.set(m.position, body);
         return body;

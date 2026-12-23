@@ -22,10 +22,12 @@ export function numbered(id, n, fresh) {
     ];
 }
 
-// Which face a colour, as OpenCascade gives it, is for, or -1. The file's
-// colours are sRGB and those it gives are linear.
+// A colour as the file has it, in sRGB, from the linear one OpenCascade gives.
+export const asWritten = (colour) => colour && colour.map((x) => (x <= 0.0031308 ? 12.92 * x : 1.055 * x ** (1 / 2.4) - 0.055));
+
+// Which face a colour, as OpenCascade gives it, is for, or -1.
 export function numberOf(colour) {
     if (!colour) return -1;
-    const [r, g, b] = colour.map((x) => Math.round((x <= 0.0031308 ? 12.92 * x : 1.055 * x ** (1 / 2.4) - 0.055) * (LEVELS - 1)));
+    const [r, g, b] = asWritten(colour).map((x) => Math.round(x * (LEVELS - 1)));
     return r + g * LEVELS + b * LEVELS ** 2 - 1;
 }
