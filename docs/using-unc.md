@@ -63,7 +63,7 @@ await unc.open(await readFile('bracket.step'), { name: 'bracket.step' });
 
 ### Progress
 
-`stage` is `downloading` (with `received` and `total`), `unpacking`, `reading`, `placing` (with `name`) or `meshing` (with `name`, `done` and `total`). A `meshing` event may also have `share`: how far the whole opening is, from 0 to 1, for a loading bar. It never goes back, and comes several times a second while a STEP, IGES or BREP file is meshed. unc gives facts and leaves the wording to you.
+`stage` is `downloading` (with `received` and `total`), `unpacking`, `reading`, `placing` (with `name`) or `meshing` (with `name`, `done` and `total`). A `reading` or `meshing` event may also have `share`: how far the whole opening is, from 0 to 1, for a loading bar. It never goes back, and comes several times a second while a Fusion design is read or a STEP, IGES or BREP file is meshed. A Fusion design is read on the page's own thread, so unc also pauses for a frame about ten times a second, for the page to draw it. unc gives facts and leaves the wording to you.
 
 ### Bodies ahead of the rest
 

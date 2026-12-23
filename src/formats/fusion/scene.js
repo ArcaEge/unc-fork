@@ -1,6 +1,7 @@
 // The display meshes Fusion saved: its scene graph, and the buffers the
 // graph points into.
 
+import { atOnce } from '../../core/pace.js';
 import { findLabels, lookIdAt, utf16 } from './bytes.js';
 import { moveBody } from './copies.js';
 
@@ -410,7 +411,10 @@ function readPacked(view, at, packed) {
 // Every body (faces as non-indexed triangles, plus its edges) and every sketch
 // (its curves), grouped into components. Each group placed by an occurrence
 // carries that occurrence's id as `instance`.
-export function readScene(world, stream, packed = null) {
+export const readScene = (...files) => atOnce(sceneIn(...files));
+
+// The same, but it stops now and then to say how far it is, from 0 to 1.
+export function* sceneIn(world, stream, packed = null) {
     const view = new DataView(world.buffer, world.byteOffset, world.byteLength);
     const formats = new Map();
     const components = [];
@@ -483,7 +487,9 @@ export function readScene(world, stream, packed = null) {
     };
 
     const labels = findLabels(world, new Set([...ROLES, ...CLOSERS, MESH, 'VertexFormat', APPEARANCE, MATERIAL, TRANSFORM, VISIBILITY, WORLD, INSTANCE, PLANE_NAME, ...ORIGIN_NAMES]));
+    yield 0.2;
     const { repeated, own } = repeatedWorlds(world, view, labels);
+    yield 0.3;
     // A "Component" label closes a world only where an "Instance" follows
     // it before the next world or component label; others name something
     // else.
@@ -495,6 +501,7 @@ export function readScene(world, stream, packed = null) {
         return false;
     };
     for (let index = 0; index < labels.length; index++) {
+        if (index % 500 === 0) yield 0.3 + 0.5 * (index / labels.length);
         const { label, at, end } = labels[index];
         if (label === PLANE_NAME) {
             // The plane's own name is the next string, a little way on.
@@ -651,7 +658,10 @@ export function readScene(world, stream, packed = null) {
         if (mesh) take(kind, mesh);
     }
     close();
-    settle(frames[0], readOverrides(world, view));
+    yield 0.8;
+    const overrides = readOverrides(world, view);
+    yield 0.9;
+    settle(frames[0], overrides);
     // Each group says which occurrence's group it sits in, if any.
     for (const group of components) {
         group.parentInstance = group.frame?.parent?.instance ?? null;

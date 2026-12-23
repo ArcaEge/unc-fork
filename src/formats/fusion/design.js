@@ -1,6 +1,7 @@
 // Reads one .f3d: its display data, names, timeline and materials, and
 // the designs it links to.
 
+import { inTurns } from '../../core/pace.js';
 import { listZip, unzipEntry } from '../../core/zip.js';
 import { isUnpainted, paintBodies, readAppearances, readAssetNames } from './appearances.js';
 import { designEntries, entryEnding, findUtf16 } from './bytes.js';
@@ -9,7 +10,7 @@ import { describeFaces, drawHiddenBodies, readBreps } from './exact.js';
 import { copyBody, undo } from './copies.js';
 import { exactEntry, lookOf, readHistoryOf } from './history.js';
 import { bodyRecords, nameBodies, nameSketches, readBodies, readBodyRecords, readRootName, readUpAxis } from './names.js';
-import { copyGroup, multiply, placeComponent, readScene } from './scene.js';
+import { copyGroup, multiply, placeComponent, sceneIn } from './scene.js';
 import { drawExact, PLACE, readInside, readLinks, readOccurrences, readOff, rigidAt, sorted } from './undrawn.js';
 import { attachParameters, inOrder, readParameters, readTimeline } from './timeline.js';
 
@@ -30,7 +31,7 @@ const segmentIn = (entries) => entryEnding(entries, 'FusionDesignSegmentType1/Bu
 
 // Does `jobs`, a few at once, in order. Gives a promise for each.
 const READ_AT_ONCE = 4;
-function inTurns(jobs, most) {
+function fewAtOnce(jobs, most) {
     const settle = [];
     const results = jobs.map(() => new Promise((resolve, reject) => settle.push({ resolve, reject })));
     let next = 0;
@@ -44,7 +45,8 @@ function inTurns(jobs, most) {
     return results;
 }
 
-export async function readDesign(bytes) {
+// `at` is told how far it is, from 0 to 1, and gives the page a turn.
+export async function readDesign(bytes, at = async () => {}) {
     const entries = designEntries(listZip(bytes));
     const world = entryEnding(entries, 'OGS/DefaultScene/world');
     const stream = entryEnding(entries, 'OGS/DefaultScene/stream_mesh_000');
@@ -55,11 +57,14 @@ export async function readDesign(bytes) {
     let componentHistories = null;
     let componentSections = null;
     let components = world && stream
-        ? readScene(await unzipEntry(world), await unzipEntry(stream), packed ? await unzipEntry(packed) : null)
+        ? await inTurns(sceneIn(await unzipEntry(world), await unzipEntry(stream), packed ? await unzipEntry(packed) : null), (part) => at(0.4 * part))
         : null;
     let linkPlaces = components?.links || [];
     const undrawn = !components;
+    // Without a scene most of the time goes to the exact shapes.
+    const told = undrawn ? (part) => at((part - 0.4) * 0.3) : at;
     const bulk = segment ? await unzipEntry(segment) : null;
+    await told(0.45);
     // The colour of a face given its own appearance, by the material id its
     // B-rep tags it with; set once the appearances are read.
     const looks = { colour: () => null, paint: () => {} };
@@ -69,10 +74,14 @@ export async function readDesign(bytes) {
         appearance: appearance || null, faceAppearances: Array.from(body.faceStarts, (_, k) => (materials?.[k] && lookOf(bulk, materials[k])) || null),
     }));
     const design = components && bulk ? readComponents(bulk) : null;
+    await told(0.5);
     const features = bulk ? readTimeline(bulk, [...design?.components.values() ?? []].slice(1).map((component) => component.section)) : [];
+    await told(0.6);
     const shown = features.filter((feature) => !feature.copied);
     if (bulk) attachParameters(shown, readParameters(bulk));
+    await told(0.7);
     const timeline = (bulk && inOrder(bulk, shown)) || shown;
+    await told(0.75);
     // What each step puts in, by the occurrences it makes, for its name.
     if (design && timeline.some((step) => step.makes && !step.name)) {
         const occurrences = readOccurrences(bulk, design.components, design.rootComponent);
@@ -122,7 +131,7 @@ export async function readDesign(bytes) {
         }
     } else if (!components && bulk) {
         const guids = (await readReferences(entries)).map(({ guid }) => guid);
-        components = await drawExact(bulk, entries, (id) => (id ? lookOf(bulk, id) : null), guids).catch(() => null);
+        components = await drawExact(bulk, entries, (id) => (id ? lookOf(bulk, id) : null), guids, (part) => at(0.15 + 0.75 * part)).catch((error) => { if (error.name === 'AbortError') throw error; return null; });
         linkPlaces = components?.links || [];
     } else if (components && bulk) {
         // Everything is the root component's here; a construction plane
@@ -162,6 +171,7 @@ export async function readDesign(bytes) {
         // A linked design's root sits where the design that links it puts it.
         if (entry) brepHistory = once((crew) => readHistoryOf(crew, entry, root, { records, own: true }, root.reference ? root.matrix : null, faceColour), [entry]);
     }
+    await at(0.9);
     const hiddenBodies = components ? components.flatMap((component) => component.hidden || []) : [];
     // The density of the design's physical material, in g/cm\u00b3.
     let material = null;
@@ -290,7 +300,7 @@ async function readReferences(entries) {
 // doubles. Each referenced design's components join the ones of the design it
 // is in, moved there, the referenced design's own root named as Fusion names
 // it, with its version. Returns the names of the designs placed.
-export async function placeReferences(design, bytes, entries, names, { placed = new Set(), inside = [], left = { reads: MOST_READ } } = {}) {
+export async function placeReferences(design, bytes, entries, names, { placed = new Set(), inside = [], left = { reads: MOST_READ }, at: told = () => undefined } = {}) {
     if (!design.components) return placed;
     findWays(design.components);
     const own = designEntries(listZip(bytes));
@@ -310,12 +320,12 @@ export async function placeReferences(design, bytes, entries, names, { placed = 
     const links = readLinks(bulk, references.map(({ guid }) => guid));
     const read = async (file, itsBytes) => {
         if (left.reads-- <= 0) throw new Error('too many linked designs');
-        const linked = await readDesign(itsBytes);
-        if (inside.length < DEEPEST) await placeReferences(linked, itsBytes, entries, names, { placed, inside: [...inside, file], left });
+        const linked = await readDesign(itsBytes, told(file));
+        if (inside.length < DEEPEST) await placeReferences(linked, itsBytes, entries, names, { placed, inside: [...inside, file], left, at: told });
         return linked;
     };
     // Read a few at once, and put in in order.
-    const reading = inTurns(references.map(({ file, guid }) => async () => {
+    const reading = fewAtOnce(references.map(({ file, guid }) => async () => {
         const places = [...links].filter(([, link]) => link.guid === guid)
             .flatMap(([id, { at }]) => design.linkPlaces.filter((place) => place.id === id).map((place) => ({ ...place, at })));
         if (!places.length) {

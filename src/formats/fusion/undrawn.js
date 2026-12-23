@@ -1,6 +1,7 @@
 // A design saved with no display meshes (an older Fusion could), drawn from its
 // exact shapes.
 
+import { meanwhile } from '../../core/pace.js';
 import { unzipEntry } from '../../core/zip.js';
 import { kernelShape } from '../../export/kernel-shape.js';
 import { readBrepShape } from './brep.js';
@@ -14,6 +15,9 @@ import { multiply, readString } from './scene.js';
 // The most exact geometry, unpacked, that is meshed as a design opens.
 const LIMIT = 256 * 1048576;
 const AT_ONCE = 4;
+// About how long a B-rep file takes, in milliseconds for each byte. A few take
+// ten times that.
+const PACE = 0.5 / 1000;
 // An occurrence's record: its id, its component's, and where it is in the
 // component it sits in, as row-major doubles, left out when it hasn't moved.
 const ID = 7;
@@ -157,6 +161,29 @@ function readMoves(segment, view, occurrences) {
 const near = (a, b) => a.every((v, k) => Math.abs(v - b[k]) < 1e-3);
 const STILL = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
 
+// Where each of some GUIDs is written: lists of places, by GUID. They are all
+// looked for in one go, by the first hyphen, as a design can link a hundred.
+const HYPHENS = /^[^-]{8}-[^-]{4}-/;
+export function guidsIn(segment, guids) {
+    const found = new Map(guids.map((guid) => [guid, []]));
+    const usual = new Map([...found].filter(([guid]) => HYPHENS.test(guid) && guid.length === 36));
+    for (const [guid, places] of found) {
+        if (usual.has(guid)) continue;
+        for (let at = 0; (at = findUtf16(segment, guid, at, segment.length)) >= 0; at += guid.length * 2) places.push(at);
+    }
+    if (!usual.size) return found;
+    const HYPHEN = 45;
+    for (let k = 16; (k = segment.indexOf(HYPHEN, k)) >= 0; k++) {
+        if (segment[k + 10] !== HYPHEN || segment[k + 1] || segment[k + 11]) continue;
+        const start = k - 16;
+        if (start + 72 > segment.length) break;
+        let guid = '';
+        for (let n = start; n < start + 72 && !segment[n + 1]; n += 2) guid += String.fromCharCode(segment[n]);
+        usual.get(guid)?.push(start);
+    }
+    return found;
+}
+
 // Each time the design places another file (an XREF), by its occurrence's id:
 // { guid, at, matrix }. Such an occurrence's record has, some way in, the GUID
 // that `guids` knows the file by, right after where it is in the component it
@@ -164,8 +191,9 @@ const STILL = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
 export function readLinks(segment, guids) {
     const view = new DataView(segment.buffer, segment.byteOffset, segment.byteLength);
     const links = new Map();
+    const found = guidsIn(segment, guids);
     for (const guid of guids) {
-        for (let at = 0; (at = findUtf16(segment, guid, at, segment.length)) >= 0; at += guid.length * 2) {
+        for (const at of found.get(guid)) {
             let start = at;
             while (start > at - 6000 && start > 0 && !isTag(segment, start)) start--;
             const id = isTag(segment, start) ? view.getUint32(start + ID, true) : null;
@@ -333,7 +361,8 @@ export function findBodies(files, shapes) {
 // its B-rep file has. Null when there is nothing to draw. `appearanceOf` gives
 // a face's appearance by its material's id. What it places of other files, which
 // `guids` are for, is in the list's `links`.
-export async function drawExact(segment, entries, appearanceOf, guids = []) {
+// `at` is told how much of the B-rep files is read, from 0 to 1.
+export async function drawExact(segment, entries, appearanceOf, guids = [], at = async () => {}) {
     const design = readComponents(segment);
     if (!design) return null;
     const view = new DataView(segment.buffer, segment.byteOffset, segment.byteLength);
@@ -341,7 +370,9 @@ export async function drawExact(segment, entries, appearanceOf, guids = []) {
     const occurrences = readOccurrences(segment, components, rootComponent);
     for (const [id, link] of readLinks(segment, guids)) occurrences.set(id, link);
     const places = readPlaces(segment, view);
+    await at(0);
     const moves = readMoves(segment, view, occurrences);
+    await at(0);
     const sections = [...components.values()].map((component) => component.section).filter((at) => at >= 0).sort((a, b) => a - b);
     const inside = new Map();
     const files = new Map();
@@ -379,20 +410,24 @@ export async function drawExact(segment, entries, appearanceOf, guids = []) {
         const entry = shape && entryEnding(entries, shape.name);
         if (entry) files.set(component.id, { entry, shape });
     }
+    await at(0);
     findBodies([...files.values()], [...shapesById.values()]);
     if ((!files.size && !guids.length) || [...files.values()].reduce((sum, { entry }) => sum + entry.size, 0) > LIMIT) return null;
     // The biggest first, a few at once.
     const shapes = new Map();
     const waiting = [...files].sort(([, a], [, b]) => b.entry.size - a.entry.size);
+    const far = meanwhile(waiting.reduce((sum, [, { entry }]) => sum + entry.size, 0), PACE, at);
     await Promise.all(Array.from({ length: AT_ONCE }, async () => {
         for (let next; (next = waiting.shift());) {
             const [id, { entry }] = next;
+            const end = far.start(entry.size);
             try {
                 const bodies = await meshBrep(await unzipEntry(entry));
                 shapes.set(id, bodies.map((body, k) => body && { ...body, k }));
             } catch { /* the rest are still worth drawing */ }
+            await end();
         }
-    }));
+    })).finally(far.stop);
     // What the design says of each. A B-rep file still has bodies that have
     // gone to another component since, or gone altogether, which the
     // component no longer lists.

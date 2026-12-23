@@ -13,6 +13,7 @@
 // rather than failing. It needs no page, so it can run outside a browser.
 
 import { later } from '../../core/background.js';
+import { pace } from '../../core/pace.js';
 import { listZip, unzipEntry } from '../../core/zip.js';
 import { entryEnding } from './bytes.js';
 import { linkTimelines, placeInTimeline, placeReferences, readDesign } from './design.js';
@@ -22,7 +23,7 @@ const utf8 = new TextDecoder();
 
 // The design in a .f3d or .f3z file. An .f3z holds the design (named by its
 // manifest) beside any designs it references, which are listed, not drawn.
-export async function readFusionFile(buffer) {
+export async function readFusionFile(buffer, { progress = () => {}, signal } = {}) {
     const bytes = new Uint8Array(buffer);
     const entries = listZip(bytes);
     // When Fusion wrote the file out (the zip's own times; Fusion keeps no
@@ -32,7 +33,7 @@ export async function readFusionFile(buffer) {
     const manifest = entries.get('Manifest.json');
     if (!manifest && !entryEnding(entries, 'Manifest.dat')) throw new Error('not a Fusion design');
     if (!manifest) {
-        const design = await readDesign(bytes);
+        const design = await readDesign(bytes, pace(new Map([['', bytes.length]]), progress, signal)(''));
         placeInTimeline(design);
         return { name: null, references: [], details, ...design };
     }
@@ -52,10 +53,11 @@ export async function readFusionFile(buffer) {
     const rootName = entries.has(root) ? root : designs[0];
     if (!rootName) throw new Error('no design in the archive');
     const rootBytes = await unzipEntry(entries.get(rootName));
-    const design = await readDesign(rootBytes);
+    const at = pace(new Map(designs.map((name) => [name, entries.get(name).size])), progress, signal);
+    const design = await readDesign(rootBytes, at(rootName));
     // Designs the root references (an assembly built from other designs)
     // are drawn where it places them.
-    const placedNames = await placeReferences(design, rootBytes, entries, names);
+    const placedNames = await placeReferences(design, rootBytes, entries, names, { at });
     linkTimelines(design);
     placeInTimeline(design);
     return {
@@ -72,8 +74,8 @@ export const fusion = {
         '.f3d': { label: 'Fusion', tier: 'native' },
         '.f3z': { label: 'Fusion', tier: 'native' },
     },
-    async open({ buffer }, { signal } = {}) {
-        const design = withHistory(await readFusionFile(buffer));
+    async open({ buffer }, { progress, signal } = {}) {
+        const design = withHistory(await readFusionFile(buffer, { progress, signal }));
         later((left) => getReady(design, left), signal);
         return design;
     },
