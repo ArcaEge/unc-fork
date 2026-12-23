@@ -133,6 +133,15 @@ export async function readDesign(bytes, at = async () => {}) {
         const guids = (await readReferences(entries)).map(({ guid }) => guid);
         components = await drawExact(bulk, entries, (id) => (id ? lookOf(bulk, id) : null), guids, (part) => at(0.15 + 0.75 * part)).catch((error) => { if (error.name === 'AbortError') throw error; return null; });
         linkPlaces = components?.links || [];
+        const histories = (components || []).map((component) => component.entry || null);
+        if (histories.some(Boolean)) {
+            const reads = components.map((component, k) => (crew) => (histories[k]
+                ? readHistoryOf(crew, histories[k], component, { records: [], own: false }, component.matrix, faceColour).catch((error) => { if (error.stopped) throw error; return null; }) : null));
+            componentHistories = once((crew) => Promise.all(reads.map((read) => read(crew))), histories);
+            // Hidden bodies are drawn with the rest here.
+            componentHistories.noneHidden = true;
+            componentSections = components.map((component) => component.component?.section ?? -1);
+        }
     } else if (components && bulk) {
         // Everything is the root component's here; a construction plane
         // drawn in a node of its own joins the rest.
@@ -344,9 +353,10 @@ export async function placeReferences(design, bytes, entries, names, { placed = 
             if (!first.components?.length) return null;
             // Placed again, one with a history of its own is read again, to roll
             // back by itself. The rest are copied, and so is one placed many
-            // times (a screw, say), which has little to roll back.
+            // times (a screw, say), which has little to roll back, or one that
+            // would be worked out from its exact shapes all over again.
             const few = places.length <= READ_AGAIN;
-            const again = few && (first.brepHistory || first.componentHistories);
+            const again = few && !first.undrawn && (first.brepHistory || first.componentHistories);
             const designs = [first];
             for (let k = 1; k < places.length; k++) {
                 designs.push(again ? await read(file, bytesOf) : {
@@ -440,7 +450,12 @@ export function linkTimelines(design) {
 export function placeInTimeline(design) {
     const { components, timeline } = design;
     if (!components || !timeline.some((step) => step.makes)) return;
-    const occurrences = components.map((component) => (component.instance === null || component.instance === undefined ? null : Number(String(component.instance).split('/').pop())));
+    // (One drawn from its exact shape says which occurrence it is itself.)
+    const occurrences = components.map((component) => {
+        if (component.reference) return null;
+        if (component.instance === null || component.instance === undefined) return component.occurrence ?? null;
+        return Number(String(component.instance).split('/').pop());
+    });
     for (const { first, occurrence } of design.links || []) occurrences[first] = occurrence ?? null;
     const making = timeline.map((step, k) => ({ step, k })).filter(({ step }) => step.makes && !step.linked).sort((a, b) => a.step.makes[1] - b.step.makes[1]);
     const seen = new Set();
