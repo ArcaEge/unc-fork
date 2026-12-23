@@ -198,7 +198,7 @@ export function readAssetNames(file, into) {
 }
 
 // The bodies painted as their physical material is, having no appearance of
-// their own.
+// their own, or a copy of the material's.
 const unpainted = new WeakSet();
 export const isUnpainted = (body) => unpainted.has(body);
 
@@ -208,6 +208,8 @@ export const isUnpainted = (body) => unpainted.has(body);
 export function paintBodies(components, appearances) {
     const colourOf = (id) => (id && appearances.colours.get(id)?.rgb) || null;
     const nameOf = (id) => (id && appearances.lookNames.get(appearances.looks.get(id))) || null;
+    const { material, materialLook } = appearances;
+    const own = (id) => colourOf(id) && !(material && materialLook && appearances.looks.get(id) === materialLook && colourOf(id).every((v, k) => v === material[k]));
     // Copies of a body painted the same way share their colours.
     const painted = new Map();
     for (const body of components.flatMap((component) => component.bodies)) {
@@ -236,7 +238,7 @@ export function paintBodies(components, appearances) {
         // See-through only where every face is. Even clear glass shows a little.
         const clear = Math.min(...body.faceAppearances.map((id) => appearances.colours.get(colourOf(id) ? id : body.appearance)?.clear || 0));
         if (clear > 0 && clear <= 1) body.opacity = 1 - 0.7 * clear;
-        if (!colourOf(body.appearance) && !body.faceAppearances.some(colourOf)) unpainted.add(body);
+        if (!own(body.appearance) && !body.faceAppearances.some(own)) unpainted.add(body);
         delete body.faceAppearances;
         delete body.appearance;
         delete body.material;

@@ -1,6 +1,7 @@
 // A design saved with no display meshes (an older Fusion could), drawn from its
 // exact shapes.
 
+import { meanwhile } from '../../core/pace.js';
 import { unzipEntry } from '../../core/zip.js';
 import { kernelShape } from '../../export/kernel-shape.js';
 import { readBrepShape } from './brep.js';
@@ -14,6 +15,9 @@ import { multiply, readString } from './scene.js';
 // The most exact geometry, unpacked, that is meshed as a design opens.
 const LIMIT = 256 * 1048576;
 const AT_ONCE = 4;
+// About how long a B-rep file takes, in milliseconds for each byte. A few take
+// ten times that.
+const PACE = 0.5 / 1000;
 // An occurrence's record: its id, its component's, and where it is in the
 // component it sits in, as row-major doubles, left out when it hasn't moved.
 const ID = 7;
@@ -31,11 +35,17 @@ const STEP = 11;
 // line for each occurrence.
 const REACH = 2000;
 const FAR = 60000;
-// A place's record: its first id, and how far apart they are.
-const PATH = 25;
+// Some records are about one thing in the design, by the path to it. That comes
+// after a one and a count: the ids of a component and of the occurrences it is
+// in, in no set order, each after a one. An id in a linked design has more after
+// it: a one, that design's number and a GUID.
+const COUNT = 20;
 const ENTRY = 15;
-const BARE_LOOK = 28;
-const LINKED_LOOK = 77;
+const LINKED = 64;
+const DEEPEST = 40;
+// How far past the path a place is, and an appearance in a record without one.
+const PLACED = 2;
+const BARE_LOOK = 30;
 
 export function rigidAt(view, at) {
     if (at + 128 > view.byteLength) return null;
@@ -151,6 +161,29 @@ function readMoves(segment, view, occurrences) {
 const near = (a, b) => a.every((v, k) => Math.abs(v - b[k]) < 1e-3);
 const STILL = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
 
+// Where each of some GUIDs is written: lists of places, by GUID. They are all
+// looked for in one go, by the first hyphen, as a design can link a hundred.
+const HYPHENS = /^[^-]{8}-[^-]{4}-/;
+export function guidsIn(segment, guids) {
+    const found = new Map(guids.map((guid) => [guid, []]));
+    const usual = new Map([...found].filter(([guid]) => HYPHENS.test(guid) && guid.length === 36));
+    for (const [guid, places] of found) {
+        if (usual.has(guid)) continue;
+        for (let at = 0; (at = findUtf16(segment, guid, at, segment.length)) >= 0; at += guid.length * 2) places.push(at);
+    }
+    if (!usual.size) return found;
+    const HYPHEN = 45;
+    for (let k = 16; (k = segment.indexOf(HYPHEN, k)) >= 0; k++) {
+        if (segment[k + 10] !== HYPHEN || segment[k + 1] || segment[k + 11]) continue;
+        const start = k - 16;
+        if (start + 72 > segment.length) break;
+        let guid = '';
+        for (let n = start; n < start + 72 && !segment[n + 1]; n += 2) guid += String.fromCharCode(segment[n]);
+        usual.get(guid)?.push(start);
+    }
+    return found;
+}
+
 // Each time the design places another file (an XREF), by its occurrence's id:
 // { guid, at, matrix }. Such an occurrence's record has, some way in, the GUID
 // that `guids` knows the file by, right after where it is in the component it
@@ -158,8 +191,9 @@ const STILL = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
 export function readLinks(segment, guids) {
     const view = new DataView(segment.buffer, segment.byteOffset, segment.byteLength);
     const links = new Map();
+    const found = guidsIn(segment, guids);
     for (const guid of guids) {
-        for (let at = 0; (at = findUtf16(segment, guid, at, segment.length)) >= 0; at += guid.length * 2) {
+        for (const at of found.get(guid)) {
             let start = at;
             while (start > at - 6000 && start > 0 && !isTag(segment, start)) start--;
             const id = isTag(segment, start) ? view.getUint32(start + ID, true) : null;
@@ -170,16 +204,16 @@ export function readLinks(segment, guids) {
 }
 
 // Which bodies had their light bulbs off, by id. Newer files have a record for
-// each that ends with a GUID, whether it is hidden, a 1, and the body's id. Also
-// gives the class of the bodies' own records, by which those that have none
-// are known.
+// each that ends with a GUID, whether it is hidden, whether it is shown (either
+// can hide it), a 1 and the body's id. Also gives the class of the bodies' own
+// records, by which those that have none are known.
 function readBulbs(segment, view) {
     const hidden = new Map();
     for (const tag of tagsIn(segment)) {
         let at = tag + 15;
         while (at < tag + 40 && at + 100 < segment.length && view.getUint32(at, true) !== 36) at++;
-        const off = at + 100 < segment.length && view.getUint32(at, true) === 36 && segment[at + 77] === 1 && segment[at + 78] === 1 ? segment[at + 76] : 2;
-        if (off < 2) hidden.set(view.getUint32(at + 79, true), off === 1);
+        const off = at + 100 < segment.length && view.getUint32(at, true) === 36 && segment[at + 76] <= 1 && segment[at + 77] <= 1 && segment[at + 78] === 1;
+        if (off) hidden.set(view.getUint32(at + 79, true), segment[at + 76] === 1 || !segment[at + 77]);
     }
     const classes = new Map();
     const digits = (tag) => String.fromCharCode(segment[tag + 4], segment[tag + 5], segment[tag + 6]);
@@ -189,20 +223,74 @@ function readBulbs(segment, view) {
     return { hidden, bodies: new Set(best ? all.filter((tag) => digits(tag) === best && namesItself(segment, view, tag)).map((tag) => view.getUint32(tag + ID, true)) : []) };
 }
 
-// The occurrences that were hidden or shown again, by id: whether each is hidden
-// now. Each has a short record that names the two ends of its path, the
-// component and the occurrence of it, and after a count and a zero, whether it
-// is shown.
-const BULB = 140;
-export function readOff(segment, view, occurrences) {
+// The path that a record at `tag` starts with, or null: the ids that are this
+// design's (`own`) and those in a linked one (`inner`), and where it ends.
+function pathAt(segment, view, tag) {
+    if (tag + COUNT + 4 > segment.length || segment[tag + COUNT - 1] !== 1) return null;
+    const count = view.getUint32(tag + COUNT, true);
+    if (!count || count > DEEPEST) return null;
+    const path = { own: [], inner: [], end: tag + COUNT + 4 };
+    for (let k = 0; k < count; k++) {
+        const at = path.end;
+        if (at + LINKED > segment.length || segment[at] !== 1 || view.getUint32(at + 5, true)) return null;
+        const linked = segment[at + 9] === 1 && view.getUint32(at + 19, true) === 36;
+        path[linked ? 'inner' : 'own'].push(view.getUint32(at + 1, true));
+        path.end += linked ? LINKED : ENTRY;
+    }
+    return path;
+}
+// The records that say something of what is in the design, with the path to
+// each. One record lists them, near its start. Others have been given up since:
+// what a part had before it was moved into another, say.
+const LIST = 21;
+const kept = new WeakMap();
+function pathRecords(segment, view) {
+    if (kept.has(segment)) return kept.get(segment);
+    const paths = new Map();
+    // (A design can be in here twice, as it is now first.)
+    for (const tag of tagsIn(segment)) {
+        const path = !paths.has(view.getUint32(tag + ID, true)) && pathAt(segment, view, tag);
+        if (path) paths.set(view.getUint32(tag + ID, true), path);
+    }
+    let best = [];
+    for (const tag of tagsIn(segment)) {
+        const count = tag + LIST + 4 <= segment.length ? view.getUint32(tag + LIST, true) : 0;
+        if (count <= best.length || count > paths.size || tag + LIST + 4 + count * STEP > segment.length) continue;
+        const ids = [];
+        for (let at = tag + LIST + 4; ids.length < count && segment[at] === 1 && paths.has(view.getUint32(at + 1, true)); at += STEP) ids.push(view.getUint32(at + 1, true));
+        if (ids.length === count) best = ids;
+    }
+    kept.set(segment, best.map((id) => paths.get(id)));
+    return kept.get(segment);
+}
+export const sorted = (ids) => ids.slice().sort((a, b) => a - b).join();
+
+// Where the design has what is in the designs it links to, which it can move and
+// paint by itself: { own, inner, matrix, look }, with the ids in this design
+// and those in the linked one, sorted.
+export function readInside(segment) {
+    const view = new DataView(segment.buffer, segment.byteOffset, segment.byteLength);
+    return pathRecords(segment, view).filter(({ own, inner }) => own.length && inner.length).flatMap(({ own, inner, end }) => {
+        const matrix = rigidAt(view, end + PLACED);
+        const look = matrix ? null : lookIdAt(segment, view, end + BARE_LOOK)?.id || null;
+        return matrix || look ? [{ own: sorted(own), inner: sorted(inner), matrix, look }] : [];
+    });
+}
+
+// What was hidden or shown again, by the ids of the occurrences it is in, the
+// outermost first: whether it is hidden now. The record has whether it is shown
+// after its path, and then those ids in order. One that has since been put
+// inside something else goes by another path, and what it had is left behind.
+export function readOff(segment) {
+    const view = new DataView(segment.buffer, segment.byteOffset, segment.byteLength);
     const off = new Map();
-    const tags = tagsIn(segment);
-    for (const [k, tag] of tags.entries()) {
-        if (tag + 60 > segment.length || view.getUint32(tag + 20, true) !== 2 || segment[tag + 55] > 1) continue;
-        const id = view.getUint32(tag + 40, true);
-        const occurrence = occurrences.get(id);
-        if (!occurrence || (tags[k + 1] ?? segment.length) - tag > BULB) continue;
-        if (occurrence.guid || occurrence.component === view.getUint32(tag + 25, true)) off.set(id, !segment[tag + 55]);
+    for (const path of pathRecords(segment, view)) {
+        if (path.end + 6 > segment.length || segment[path.end] || segment[path.end + 1] > 1) continue;
+        const count = view.getUint32(path.end + 2, true);
+        const ids = [...path.own, ...path.inner];
+        if (!count || count > ids.length || path.end + 6 + count * STEP > segment.length) continue;
+        const chain = Array.from({ length: count }, (_, k) => path.end + 6 + k * STEP).map((at) => (segment[at] === 1 && !view.getUint32(at + 5, true) ? view.getUint32(at + 1, true) : 0));
+        if (chain.every((id) => ids.includes(id))) off.set(chain.join(), !segment[path.end + 1]);
     }
     return off;
 }
@@ -237,39 +325,23 @@ function listOf(segment, view, from, to, those) {
 // last record of each is the newest.
 function readPlaces(segment, view) {
     const places = new Map();
-    for (const i of tagsIn(segment)) {
-        if (i + PATH + 160 > segment.length || segment[i + PATH - 6] !== 1) continue;
-        const count = view.getUint32(i + PATH - 5, true);
-        if (count < 2 || count > 40) continue;
-        const ids = [];
-        for (let k = 0, at = i + PATH; k < count && at + 4 <= segment.length; k++, at += ENTRY) {
-            const id = view.getUint32(at, true);
-            if (segment[at - 1] !== 1 || id <= (ids.at(-1) ?? 0)) break;
-            ids.push(id);
-        }
-        const at = i + PATH + ENTRY * count + 1;
-        // One that goes on into a linked design ends with an id of that
-        // design's, and then its GUID.
-        if (ids.length === count - 1) {
-            const own = lookIdAt(segment, view, at + LINKED_LOOK)?.id;
-            if (own) places.set(`link ${ids.join()}`, { matrix: null, look: own });
-        }
-        if (ids.length !== count) continue;
+    for (const path of pathRecords(segment, view)) {
+        // (Of what is in a linked design, only that design as a whole.)
+        if (path.inner.length > 1 || path.own.length + path.inner.length < 2) continue;
+        const key = `${path.inner.length ? 'link ' : ''}${sorted(path.own)}`;
+        const at = path.end + PLACED;
         const matrix = rigidAt(view, at);
-        if (!matrix) {
-            // One that has only an appearance has it soon after its ids.
-            const own = lookIdAt(segment, view, at + BARE_LOOK)?.id;
-            if (own) places.set(ids.join(), { matrix: null, ...places.get(ids.join()), look: own });
-            continue;
-        }
-        // The ids come once more, wider apart, then the appearance the
-        // component has there, if it was given one.
-        let look = null;
-        for (let k = at + 128 + 26 * count; k < at + 240 + 26 * count && k + 76 < segment.length && !look; k++) {
+        let look = matrix ? null : lookIdAt(segment, view, path.end + BARE_LOOK)?.id;
+        if (!matrix && !look) continue;
+        // After a place the ids come once more, wider apart, and then the
+        // appearance it has there, if it was given one.
+        const from = at + 128 + 26 * path.own.length;
+        for (let k = from; matrix && !path.inner.length && k < from + 112 && k + 76 < segment.length && !look; k++) {
             if (view.getUint32(k, true) < 36 || segment[k + 1] > 15 || segment[k + 5] || segment[k + 7]) continue;
             look = utf16.decode(segment.subarray(k + 4, k + 76)).match(LOOK)?.[0] || null;
         }
-        places.set(ids.join(), { matrix, look: look || places.get(ids.join())?.look || null });
+        const known = places.get(key);
+        places.set(key, { matrix: matrix || known?.matrix || null, look: look || known?.look || null });
     }
     return places;
 }
@@ -289,7 +361,8 @@ export function findBodies(files, shapes) {
 // its B-rep file has. Null when there is nothing to draw. `appearanceOf` gives
 // a face's appearance by its material's id. What it places of other files, which
 // `guids` are for, is in the list's `links`.
-export async function drawExact(segment, entries, appearanceOf, guids = []) {
+// `at` is told how much of the B-rep files is read, from 0 to 1.
+export async function drawExact(segment, entries, appearanceOf, guids = [], at = async () => {}) {
     const design = readComponents(segment);
     if (!design) return null;
     const view = new DataView(segment.buffer, segment.byteOffset, segment.byteLength);
@@ -297,12 +370,14 @@ export async function drawExact(segment, entries, appearanceOf, guids = []) {
     const occurrences = readOccurrences(segment, components, rootComponent);
     for (const [id, link] of readLinks(segment, guids)) occurrences.set(id, link);
     const places = readPlaces(segment, view);
+    await at(0);
     const moves = readMoves(segment, view, occurrences);
+    await at(0);
     const sections = [...components.values()].map((component) => component.section).filter((at) => at >= 0).sort((a, b) => a - b);
     const inside = new Map();
     const files = new Map();
     const bulbs = readBulbs(segment, view);
-    const off = readOff(segment, view, occurrences);
+    const off = readOff(segment);
     const bodiesIn = new Map();
     const shapesById = readShapes(segment, view);
     const named = new Map([...shapesById.values()].map((shape) => [shape.name, shape]));
@@ -335,20 +410,24 @@ export async function drawExact(segment, entries, appearanceOf, guids = []) {
         const entry = shape && entryEnding(entries, shape.name);
         if (entry) files.set(component.id, { entry, shape });
     }
+    await at(0);
     findBodies([...files.values()], [...shapesById.values()]);
     if ((!files.size && !guids.length) || [...files.values()].reduce((sum, { entry }) => sum + entry.size, 0) > LIMIT) return null;
     // The biggest first, a few at once.
     const shapes = new Map();
     const waiting = [...files].sort(([, a], [, b]) => b.entry.size - a.entry.size);
+    const far = meanwhile(waiting.reduce((sum, [, { entry }]) => sum + entry.size, 0), PACE, at);
     await Promise.all(Array.from({ length: AT_ONCE }, async () => {
         for (let next; (next = waiting.shift());) {
             const [id, { entry }] = next;
+            const end = far.start(entry.size);
             try {
                 const bodies = await meshBrep(await unzipEntry(entry));
                 shapes.set(id, bodies.map((body, k) => body && { ...body, k }));
             } catch { /* the rest are still worth drawing */ }
+            await end();
         }
-    }));
+    })).finally(far.stop);
     // What the design says of each. A B-rep file still has bodies that have
     // gone to another component since, or gone altogether, which the
     // component no longer lists.
@@ -399,7 +478,7 @@ export async function drawExact(segment, entries, appearanceOf, guids = []) {
         const component = components.get(id);
         const here = list.length;
         list.push({
-            name: parent === null && id === rootComponent ? null : component.name, component, matrix, parent, sketches: [], planes: [], ...(isOff ? { off: true } : {}),
+            name: parent === null && id === rootComponent ? null : component.name, component, matrix, parent, sketches: [], planes: [], occurrence: path.at(-1) ?? null, ...(isOff ? { off: true } : {}),
             // Its bodies' exact shapes, by their place in the list, put where
             // `placed` says.
             exact: async (at, placed) => {
@@ -416,8 +495,8 @@ export async function drawExact(segment, entries, appearanceOf, guids = []) {
             // (One put in later can leave out the outer occurrences it is in.)
             let placed = null;
             for (let from = 0; from < along.length && !placed; from++) {
-                const outer = along.slice(from).sort((a, b) => a - b);
-                placed = places.get(guid ? `link ${outer.join()}` : [...outer, child].sort((a, b) => a - b).join());
+                const outer = along.slice(from);
+                placed = places.get(guid ? `link ${sorted(outer)}` : sorted([...outer, child]));
             }
             const within = (outer) => (outer && own ? multiply(outer, own) : own || outer);
             // As it was put in, and where it has been moved to since: with
@@ -426,8 +505,8 @@ export async function drawExact(segment, entries, appearanceOf, guids = []) {
             const since = within(matrix);
             const moved = (moves.get(occurrence) || []).find(([first]) => near(first, put || STILL) || near(first, since || STILL));
             const now = placed?.matrix || moved?.[1] || since;
-            if (guid) list.links.push({ id: occurrence, at, matrix: now, parent: here, look: placed?.look || null, off: off.get(occurrence) || false });
-            else add(child, now, put, placed?.look || null, id === rootComponent ? null : here, along, off.get(occurrence));
+            if (guid) list.links.push({ id: occurrence, at, matrix: now, parent: here, look: placed?.look || null, off: off.get(along.join()) || false });
+            else add(child, now, put, placed?.look || null, id === rootComponent ? null : here, along, off.get(along.join()));
         }
     };
     add(rootComponent, null, null, null, null, []);

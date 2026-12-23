@@ -1,16 +1,17 @@
 // Reads one .f3d: its display data, names, timeline and materials, and
 // the designs it links to.
 
+import { inTurns } from '../../core/pace.js';
 import { listZip, unzipEntry } from '../../core/zip.js';
 import { isUnpainted, paintBodies, readAppearances, readAssetNames } from './appearances.js';
 import { designEntries, entryEnding, findUtf16 } from './bytes.js';
 import { nameComponentSketches, nameComponents, readComponents } from './components.js';
 import { describeFaces, drawHiddenBodies, readBreps } from './exact.js';
-import { copyBody } from './copies.js';
+import { copyBody, undo } from './copies.js';
 import { exactEntry, lookOf, readHistoryOf } from './history.js';
 import { bodyRecords, nameBodies, nameSketches, readBodies, readBodyRecords, readRootName, readUpAxis } from './names.js';
-import { copyGroup, multiply, placeComponent, readScene } from './scene.js';
-import { drawExact, PLACE, readLinks, readOccurrences, rigidAt } from './undrawn.js';
+import { copyGroup, multiply, placeComponent, sceneIn } from './scene.js';
+import { drawExact, PLACE, readInside, readLinks, readOccurrences, readOff, rigidAt, sorted } from './undrawn.js';
 import { attachParameters, inOrder, readParameters, readTimeline } from './timeline.js';
 
 const utf8 = new TextDecoder();
@@ -30,7 +31,7 @@ const segmentIn = (entries) => entryEnding(entries, 'FusionDesignSegmentType1/Bu
 
 // Does `jobs`, a few at once, in order. Gives a promise for each.
 const READ_AT_ONCE = 4;
-function inTurns(jobs, most) {
+function fewAtOnce(jobs, most) {
     const settle = [];
     const results = jobs.map(() => new Promise((resolve, reject) => settle.push({ resolve, reject })));
     let next = 0;
@@ -44,7 +45,8 @@ function inTurns(jobs, most) {
     return results;
 }
 
-export async function readDesign(bytes) {
+// `at` is told how far it is, from 0 to 1, and gives the page a turn.
+export async function readDesign(bytes, at = async () => {}) {
     const entries = designEntries(listZip(bytes));
     const world = entryEnding(entries, 'OGS/DefaultScene/world');
     const stream = entryEnding(entries, 'OGS/DefaultScene/stream_mesh_000');
@@ -55,11 +57,14 @@ export async function readDesign(bytes) {
     let componentHistories = null;
     let componentSections = null;
     let components = world && stream
-        ? readScene(await unzipEntry(world), await unzipEntry(stream), packed ? await unzipEntry(packed) : null)
+        ? await inTurns(sceneIn(await unzipEntry(world), await unzipEntry(stream), packed ? await unzipEntry(packed) : null), (part) => at(0.4 * part))
         : null;
     let linkPlaces = components?.links || [];
     const undrawn = !components;
+    // Without a scene most of the time goes to the exact shapes.
+    const told = undrawn ? (part) => at((part - 0.4) * 0.3) : at;
     const bulk = segment ? await unzipEntry(segment) : null;
+    await told(0.45);
     // The colour of a face given its own appearance, by the material id its
     // B-rep tags it with; set once the appearances are read.
     const looks = { colour: () => null, paint: () => {} };
@@ -69,10 +74,14 @@ export async function readDesign(bytes) {
         appearance: appearance || null, faceAppearances: Array.from(body.faceStarts, (_, k) => (materials?.[k] && lookOf(bulk, materials[k])) || null),
     }));
     const design = components && bulk ? readComponents(bulk) : null;
+    await told(0.5);
     const features = bulk ? readTimeline(bulk, [...design?.components.values() ?? []].slice(1).map((component) => component.section)) : [];
+    await told(0.6);
     const shown = features.filter((feature) => !feature.copied);
     if (bulk) attachParameters(shown, readParameters(bulk));
+    await told(0.7);
     const timeline = (bulk && inOrder(bulk, shown)) || shown;
+    await told(0.75);
     // What each step puts in, by the occurrences it makes, for its name.
     if (design && timeline.some((step) => step.makes && !step.name)) {
         const occurrences = readOccurrences(bulk, design.components, design.rootComponent);
@@ -122,7 +131,7 @@ export async function readDesign(bytes) {
         }
     } else if (!components && bulk) {
         const guids = (await readReferences(entries)).map(({ guid }) => guid);
-        components = await drawExact(bulk, entries, (id) => (id ? lookOf(bulk, id) : null), guids).catch(() => null);
+        components = await drawExact(bulk, entries, (id) => (id ? lookOf(bulk, id) : null), guids, (part) => at(0.15 + 0.75 * part)).catch((error) => { if (error.name === 'AbortError') throw error; return null; });
         linkPlaces = components?.links || [];
     } else if (components && bulk) {
         // Everything is the root component's here; a construction plane
@@ -162,6 +171,7 @@ export async function readDesign(bytes) {
         // A linked design's root sits where the design that links it puts it.
         if (entry) brepHistory = once((crew) => readHistoryOf(crew, entry, root, { records, own: true }, root.reference ? root.matrix : null, faceColour), [entry]);
     }
+    await at(0.9);
     const hiddenBodies = components ? components.flatMap((component) => component.hidden || []) : [];
     // The density of the design's physical material, in g/cm\u00b3.
     let material = null;
@@ -186,6 +196,7 @@ export async function readDesign(bytes) {
             const colour = place.look && appearances.colours.get(place.look);
             if (colour?.rgb) place.paint = { rgb: colour.rgb, name: appearances.lookNames.get(appearances.looks.get(place.look)) || null };
         }
+        if (bulk) says.set(components, { inside: new Map(readInside(bulk).map(({ own, inner, matrix }) => [`${own} in ${inner}`, matrix])), off: readOff(bulk) });
         looks.colour = (id) => (id && appearances.colours.get(id)?.rgb) || null;
         looks.paint = (body) => paintBodies([{ bodies: [body] }], appearances);
         // Only a design with one physical material says which density every
@@ -207,6 +218,54 @@ export async function readDesign(bytes) {
         upAxis: bulk ? readUpAxis(bulk) : null,
     };
 }
+
+// What a design says of what is inside the ones it links to, by its components.
+const says = new WeakMap();
+// Where each component is in its own file: its id there, and the occurrences it
+// is in, the outermost first.
+const ways = new WeakMap();
+function findWays(components) {
+    components.forEach((component, k) => {
+        const outer = component.parent === null || component.parent === undefined || component.parent === k ? [] : ways.get(components[component.parent])?.chain || [];
+        const own = component.occurrence ?? Number(String(component.instance ?? '').split('/').pop());
+        ways.set(component, { id: component.component?.id ?? component.componentId ?? null, chain: k && own ? [...outer, own] : outer });
+    });
+}
+
+function copyComponent(component) {
+    const copy = { ...copyGroup({ ...component, bodies: [] }), bodies: component.bodies.map((body) => copyBody(body)) };
+    ways.set(copy, ways.get(component));
+    return copy;
+}
+
+// Puts what is inside a design just linked, from `first` on, where the design
+// that links it has it, and what is in that with it. It can have moved a part
+// of the other by itself, or hidden it.
+function settleInside(design, first) {
+    const { inside, off } = says.get(design.components) || {};
+    if (!inside) return;
+    const { components } = design;
+    const link = ways.get(components[first]).chain;
+    const own = sorted(link);
+    const moves = new Map();
+    for (let k = first; k < components.length; k++) {
+        const component = components[k];
+        const { id, chain } = ways.get(component);
+        const hidden = off.get(chain.join());
+        if (hidden !== undefined && (hidden || component.off)) component.off = hidden;
+        const to = k > first && inside.get(`${own} in ${sorted([id, ...chain.slice(link.length)])}`);
+        let move = moves.get(component.parent) || null;
+        if (to) {
+            move = multiply(to, undo(component.matrix || STILL));
+            if (move.every((v, j) => Math.abs(v - STILL[j]) < 1e-6)) move = null;
+        }
+        if (!move) continue;
+        moves.set(k, move);
+        placeComponent(component, move);
+        component.matrix = multiply(move, component.matrix || STILL);
+    }
+}
+const STILL = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
 
 // How many times a linked design with a history can be placed and still be read
 // again for each.
@@ -241,8 +300,9 @@ async function readReferences(entries) {
 // doubles. Each referenced design's components join the ones of the design it
 // is in, moved there, the referenced design's own root named as Fusion names
 // it, with its version. Returns the names of the designs placed.
-export async function placeReferences(design, bytes, entries, names, { placed = new Set(), inside = [], left = { reads: MOST_READ } } = {}) {
+export async function placeReferences(design, bytes, entries, names, { placed = new Set(), inside = [], left = { reads: MOST_READ }, at: told = () => undefined } = {}) {
     if (!design.components) return placed;
+    findWays(design.components);
     const own = designEntries(listZip(bytes));
     const segment = segmentIn(own);
     const references = (await readReferences(own)).filter(({ file }) => entries.has(file) && !inside.includes(file));
@@ -260,12 +320,12 @@ export async function placeReferences(design, bytes, entries, names, { placed = 
     const links = readLinks(bulk, references.map(({ guid }) => guid));
     const read = async (file, itsBytes) => {
         if (left.reads-- <= 0) throw new Error('too many linked designs');
-        const linked = await readDesign(itsBytes);
-        if (inside.length < DEEPEST) await placeReferences(linked, itsBytes, entries, names, { placed, inside: [...inside, file], left });
+        const linked = await readDesign(itsBytes, told(file));
+        if (inside.length < DEEPEST) await placeReferences(linked, itsBytes, entries, names, { placed, inside: [...inside, file], left, at: told });
         return linked;
     };
     // Read a few at once, and put in in order.
-    const reading = inTurns(references.map(({ file, guid }) => async () => {
+    const reading = fewAtOnce(references.map(({ file, guid }) => async () => {
         const places = [...links].filter(([, link]) => link.guid === guid)
             .flatMap(([id, { at }]) => design.linkPlaces.filter((place) => place.id === id).map((place) => ({ ...place, at })));
         if (!places.length) {
@@ -291,7 +351,7 @@ export async function placeReferences(design, bytes, entries, names, { placed = 
             for (let k = 1; k < places.length; k++) {
                 designs.push(again ? await read(file, bytesOf) : {
                     ...first, copyOf: first,
-                    components: first.components.map((component) => ({ ...copyGroup({ ...component, bodies: [] }), bodies: component.bodies.map((body) => copyBody(body)) })),
+                    components: first.components.map(copyComponent),
                     timeline: few ? first.timeline : [], exactFaces: null, brepHistory: null, componentHistories: null,
                 });
             }
@@ -323,7 +383,10 @@ export async function placeReferences(design, bytes, entries, names, { placed = 
 // placed, its root inside the component `parent` (by place in the list).
 function placeLink(design, referenced, { at, occurrence, matrix, parent, name, off }) {
     const first = design.components.length;
+    const link = [...(ways.get(design.components[parent])?.chain || []), occurrence];
     referenced.components.forEach((component, k) => {
+        const { id, chain } = ways.get(component);
+        ways.set(component, { id, chain: [...link, ...chain] });
         if (matrix) {
             placeComponent(component, matrix);
             component.matrix = component.matrix ? multiply(matrix, component.matrix) : matrix;
@@ -339,6 +402,7 @@ function placeLink(design, referenced, { at, occurrence, matrix, parent, name, o
         component.instance = undefined;
     });
     design.components.push(...referenced.components);
+    settleInside(design, first);
     design.hiddenBodies.push(...(referenced.hiddenBodies || []));
     // Where the root names it, so its insert step can be found; its
     // components, and its own design for its timeline and history.

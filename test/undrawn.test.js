@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import { readComponents, readShapes } from '../src/formats/fusion/components.js';
 import { copyBody, moveBody } from '../src/formats/fusion/copies.js';
 import { placeComponent } from '../src/formats/fusion/scene.js';
-import { readLinks, readOff } from '../src/formats/fusion/undrawn.js';
+import { readInside, readLinks, readOff } from '../src/formats/fusion/undrawn.js';
 
 const ascii = (text) => [...new TextEncoder().encode(text)];
 const wide = (text) => [...text].flatMap((letter) => [letter.charCodeAt(0), 0]);
@@ -50,14 +50,6 @@ test('a linked design is where the matrix before its GUID says', () => {
     for (let k = 0; k < segment.length; k += 37) assert.ok(readLinks(segment.subarray(0, k), [GUID]).size <= 1);
 });
 
-test('an occurrence that was hidden is off, and one shown again is not', () => {
-    const bulb = (id, component, occurrence, shown) => record('421', id, 100, { 20: u32(2), 25: u32(component), 40: u32(occurrence), 55: [shown] });
-    const segment = new Uint8Array([...bulb(10, 500, 40, 0), ...bulb(11, 600, 41, 1), ...bulb(12, 999, 42, 0), ...record('300', 13, 40)]);
-    const view = new DataView(segment.buffer);
-    const occurrences = new Map([[40, { component: 500 }], [41, { component: 600 }], [42, { component: 600 }]]);
-    assert.deepEqual([...readOff(segment, view, occurrences)], [[40, true], [41, false]]);
-});
-
 test('a copy of a body is that body, moved, whichever of them moves', () => {
     const body = { name: 'Screw', triangles: Float32Array.from([1, 0, 0, 0, 1, 0, 0, 0, 1]), normals: Float32Array.from([1, 0, 0, 1, 0, 0, 1, 0, 0]), edges: null };
     const quarter = [0, 1, 0, 0, -1, 0, 0, 0, 0, 0, 1, 0, 10, 0, 0, 1];
@@ -78,4 +70,37 @@ test('a copy of a body is that body, moved, whichever of them moves', () => {
     assert.deepEqual([...again.triangles], [10, 6, 0, 9, 5, 0, 10, 5, 1]);
     // Spread, it has arrays of its own.
     assert.deepEqual([...{ ...copy }.triangles], [...again.triangles]);
+});
+
+// Records with a path to something in the design: ids of its own, and `inner`
+// ones of a design it links to, then `rest`. One record lists those that count.
+const item = (id) => [1, ...u32(id), ...u32(0), 0, 0, ...u32(7)];
+const linked = (id) => [1, ...u32(id), ...u32(0), 1, ...new Array(8).fill(9), 0, ...u32(36), ...ascii(GUID), ...new Array(5).fill(0)];
+const path = (id, own, inner, rest) => {
+    const items = [...own.map(item), ...inner.map(linked)];
+    return record('324', id, 24 + items.flat().length + 200, { 19: [1, ...u32(items.length), ...items.flat(), ...rest] });
+};
+const ids = (list) => [...u32(list.length), ...list.flatMap((id) => [1, ...u32(id), ...new Array(6).fill(0)])];
+const listing = (list) => record('519', 6, 200, { 21: ids(list) });
+
+test('what was hidden goes by all it is in, and by the records that still count', () => {
+    const bulb = (id, chain, shown, inner = []) => path(id, [500, ...chain], inner, [0, shown, ...ids([...chain, ...inner])]);
+    const segment = new Uint8Array([
+        ...listing([10, 11, 12, 14]),
+        ...bulb(10, [40], 0), ...bulb(11, [41, 42], 1), ...bulb(12, [41], 0, [77]),
+        // Given up, and written again as it once was.
+        ...bulb(13, [43], 0), ...bulb(14, [44], 1), ...bulb(14, [44], 0), ...record('300', 15, 40),
+    ]);
+    assert.deepEqual([...readOff(segment)], [['40', true], ['41,42', false], ['41,77', true], ['44', false]]);
+    for (let k = 0; k < segment.length; k += 53) assert.ok(readOff(segment.slice(0, k)).size <= 4);
+});
+
+test('a design says where it has a part of one it links to', () => {
+    const matrix = [1, 0, 0, 5, 0, 1, 0, 6, 0, 0, 1, 7, 0, 0, 0, 1];
+    const segment = new Uint8Array([
+        ...listing([20, 21]), ...path(20, [41], [600, 77], [0, 1, ...doubles(matrix)]), ...path(21, [500, 40], [], [0, 1, ...doubles(matrix)]), ...record('300', 22, 40),
+    ]);
+    const [inside, ...others] = readInside(segment);
+    assert.deepEqual(others, []);
+    assert.deepEqual([inside.own, inside.inner, inside.matrix.slice(12, 15)], ['41', '77,600', [5, 6, 7]]);
 });

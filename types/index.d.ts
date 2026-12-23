@@ -7,7 +7,7 @@ export type Vector = [number, number, number];
 export type Progress =
     | { stage: 'downloading'; received: number; /** 0 where the server doesn't say. */ total: number }
     | { stage: 'unpacking'; name?: string; what?: 'parts' }
-    | { stage: 'reading'; what?: 'assembly' }
+    | { stage: 'reading'; what?: 'assembly'; /** How far the whole opening is, from 0 to 1, for a Fusion design. It never goes back. */ share?: number }
     | { stage: 'placing'; name: string }
     | {
         stage: 'meshing'; name: string; done: number; total: number;
@@ -145,6 +145,11 @@ export interface Component {
     hidden: string[];
     planes?: { name: string; fill: Float32Array; outline: Float32Array }[];
     parent?: number | null;
+    /**
+     * Hidden when the file was saved, and so what is inside it is too. A
+     * viewer should start with it switched off.
+     */
+    off?: boolean;
 }
 export interface Body {
     name: string | null;
