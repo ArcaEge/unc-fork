@@ -67,6 +67,8 @@ export async function readHistoryOf(crew, entry, component, { records, own }, m,
     });
     const shown = matchDrawn(finals, component.bodies, placed);
     const names = matchRecords(finals, shown, records, own);
+    // Without a history nothing is drawn from these again but hidden bodies.
+    if (last === null) for (const [k, body] of shown) if (body) finals.delete(k);
     const painted = component.bodies.filter((body) => !body.hidden && colorOf(body)).map((body) => ({ body, box: boxOf(body.triangles) })).filter(({ box }) => box);
     const overlapping = (triangles) => {
         const box = boxOf(triangles);

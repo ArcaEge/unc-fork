@@ -155,7 +155,7 @@ const { blob, extension, flat } = await design.export([{ name: 'Lid', bodies }],
 
 Writes bodies to a file, as `'step'`, `'3mf'` or `'stl'`, in millimetres. The first argument is a list of parts, each a component's name and the bodies of it to write: the finished ones, or those a rollback gave. It takes `name`, `onProgress({ done, total })` and `signal` as options.
 
-A STEP file has each part as a product, in an assembly where there are several, with names and colours. Bodies of a Fusion, SolidWorks or FreeCAD file are written with their true surfaces and curves, at any step. The parts of a SolidWorks assembly need their own files beside it for that. Where only a body's mesh is known, as for an STL, it is made of flat faces, one for each flat region: a box is six, but a cylinder is as many as it was drawn with. `flat` lists those bodies, so that you can say so.
+A STEP file has each part as a product, in an assembly where there are several, with names and colours. Bodies of a Fusion, SolidWorks or FreeCAD file are written with their true surfaces and curves, at any step. The parts of a SolidWorks assembly need their own files beside it for that. Parts that are the same but for where they are have their shape written once, whatever their names and colours, and are placed: a hundred screws take about as much as one. Where only a body's mesh is known, as for an STL, it is made of flat faces, one for each flat region: a box is six, but a cylinder is as many as it was drawn with. `flat` lists those bodies, so that you can say so.
 
 STL and 3MF are the meshes as drawn, with the hair gaps between faces closed. An STL is one mesh; a 3MF has an object for each body, with its name and colours.
 
