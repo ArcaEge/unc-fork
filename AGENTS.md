@@ -15,6 +15,8 @@ npm run snapshot -- <folder>       # compare results on real files, see docs/bui
 
 After changing anything in `crates/`, run `npm run build` before testing.
 
+GitHub only builds what is pushed and runs no tests, so run `npm test` and `cargo test` before every push.
+
 ## Where things are
 
 - `src/index.js`: `createUnc`, `open`, and the list of formats
