@@ -479,6 +479,7 @@ export async function drawExact(segment, entries, appearanceOf, guids = [], at =
         const here = list.length;
         list.push({
             name: parent === null && id === rootComponent ? null : component.name, component, matrix, parent, sketches: [], planes: [], occurrence: path.at(-1) ?? null, ...(isOff ? { off: true } : {}),
+            entry: files.get(id)?.entry || null,
             // Its bodies' exact shapes, by their place in the list, put where
             // `placed` says.
             exact: async (at, placed) => {

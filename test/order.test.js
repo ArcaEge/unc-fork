@@ -87,6 +87,23 @@ test('a part comes in with the step that made it, and never before what it is in
     ]);
 });
 
+test('a part drawn from its exact shape goes by the occurrence it says it is', () => {
+    const design = {
+        components: [
+            { name: null, bodies: [], parent: null, occurrence: null },
+            { name: 'Frame', component: {}, bodies: [], parent: null, occurrence: 12 },
+            { name: 'Rail', component: {}, bodies: [], parent: 1, occurrence: 25 },
+            // A linked design, and a part in it with a number of its own there.
+            { name: 'Pulley', bodies: [], parent: null, reference: true, occurrence: null },
+            { name: 'Bearing', bodies: [], parent: 3, reference: true, occurrence: 12 },
+        ],
+        links: [{ first: 3, occurrence: 33 }],
+        timeline: [step('Sketch1', 0, 5), step(null, 5, 15), step(null, 15, 30), step(null, 30, 40)],
+    };
+    placeInTimeline(design);
+    assert.deepEqual(design.since, [0, 2, 3, 4, 4]);
+});
+
 test('rolled back, parts wait for their step, and one no step changes is as it ends up', async () => {
     const states = (list) => Object.assign(async (number) => (number === -Infinity ? [] : [body('Body1', { at: number })]), { states: list, ahead() {}, hidden: () => ({ bodies: [], refused: [] }) });
     const plate = {};
