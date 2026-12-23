@@ -138,6 +138,21 @@ test("a part's colours, of its solids and of single faces, are kept", async () =
     alike(await pieces(bytes), whole);
 });
 
+test('colours come out as the file has them, of a whole body and of single faces', async () => {
+    const step = stepWriter();
+    const [plain, painted] = [step.box([10, 20, 30]), step.box([5, 6, 7], [40, 0, 0])];
+    const solids = [step.solid(plain), step.solid(painted)];
+    step.product('Part', solids);
+    step.colour(solids[0], [0.9, 0.7, 0.2]);
+    step.colour(solids[1], [0.5, 0.5, 0.5]);
+    step.colour(painted.faces[2], [0.1, 0.02, 0.6]);
+    const { components: [{ bodies }] } = await createUnc({ mesher }).open(step.done(), { name: 'made.step' });
+    const near = (given, wanted) => [...given].forEach((value, k) => assert.ok(Math.abs(value - wanted[k]) < 1e-3, `${[...given]} is not ${wanted}`));
+    near(bodies[0].color, [0.9, 0.7, 0.2]);
+    near(bodies[1].colors.subarray(0, 3), [0.5, 0.5, 0.5]);
+    near(bodies[1].colors.subarray(bodies[1].faceStarts[2] * 9).subarray(0, 3), [0.1, 0.02, 0.6]);
+});
+
 test('a big file goes in pieces by itself, says how far it is, and comes out the same', async () => {
     const [small, big] = [assembly(), assembly(1.6 * 2 ** 20)];
     const shares = [];
