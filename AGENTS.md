@@ -17,6 +17,8 @@ After changing anything in `crates/`, run `npm run build` before testing.
 
 GitHub only builds what is pushed and runs no tests, so run `npm test` and `cargo test` before every push.
 
+Commits have Arca as author and committer (`git log --author=Arca -1` shows the name and address to use), and Claude as co-author, with a `Co-Authored-By` line at the end of the message.
+
 ## Where things are
 
 - `src/index.js`: `createUnc`, `open`, and the list of formats
