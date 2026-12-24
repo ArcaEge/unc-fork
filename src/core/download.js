@@ -6,6 +6,10 @@ export async function download(url, progress = () => {}, { signal, fetch = globa
     const total = Number(response.headers.get('Content-Length')) || 0;
     if (!response.body) return response.arrayBuffer();
     const reader = response.body.getReader();
+    // Put straight where it goes, as far as the size the server says is right:
+    // a big file in pieces and then whole would be in memory twice.
+    let whole = null;
+    try { whole = total ? new Uint8Array(total) : null; } catch { /* no server's word is worth failing for */ }
     const chunks = [];
     let received = 0;
     // The size shows as soon as it is known, then how much has come.
@@ -13,12 +17,14 @@ export async function download(url, progress = () => {}, { signal, fetch = globa
     for (;;) {
         const { done, value } = await reader.read();
         if (done) break;
-        chunks.push(value);
+        if (whole && !chunks.length && received + value.length <= total) whole.set(value, received); else chunks.push(value);
         received += value.length;
         progress({ stage: 'downloading', received, total });
     }
+    if (whole && !chunks.length) return received === total ? whole.buffer : whole.buffer.slice(0, received);
     const bytes = new Uint8Array(received);
-    let at = 0;
+    let at = received - chunks.reduce((sum, chunk) => sum + chunk.length, 0);
+    if (at) bytes.set(whole.subarray(0, at));
     for (const chunk of chunks) { bytes.set(chunk, at); at += chunk.length; }
     return bytes.buffer;
 }

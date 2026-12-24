@@ -98,6 +98,8 @@ pub struct Spline {
     pub dv: usize,
     pub ku: Vec<f64>,
     pub kv: Vec<f64>,
+    /// Whether neither's knots ever fall.
+    pub rising: bool,
     /// Control points by column (u) then row (v): x, y, z, weight, and
     /// whether the point is there at all.
     pub rows: usize,
@@ -137,13 +139,32 @@ pub fn knot(knots: &[f64], k: isize) -> f64 {
 pub fn basis(knots: &[f64], degree: usize, t: f64, n: &mut [f64], left: &mut [f64], right: &mut [f64]) -> isize {
     let len = knots.len() as isize;
     let d = degree as isize;
-    let lo = knot(knots, d);
-    let hi = knot(knots, len - d - 1);
-    let t = jmin(hi, jmax(lo, t));
+    let t = jmin(knot(knots, len - d - 1), jmax(knot(knots, d), t));
     let mut span = d;
     while span < len - d - 2 && t >= knot(knots, span + 1) {
         span += 1;
     }
+    basis_in(span, knots, degree, t, n, left, right)
+}
+
+/// Whether knots never fall, as they shouldn't: a file's own can do anything.
+fn rising(knots: &[f64]) -> bool {
+    knots.windows(2).all(|k| k[0] <= k[1])
+}
+
+/// basis() for knots that are rising(), whose span is found by halves. A
+/// thread's surface has hundreds.
+fn basis_rising(knots: &[f64], degree: usize, t: f64, n: &mut [f64], left: &mut [f64], right: &mut [f64]) -> isize {
+    let len = knots.len();
+    if len < 2 * degree + 3 {
+        return basis(knots, degree, t, n, left, right);
+    }
+    let t = jmin(knots[len - degree - 1], jmax(knots[degree], t));
+    let span = degree + knots[degree + 1..len - degree - 1].partition_point(|&k| t >= k);
+    basis_in(span as isize, knots, degree, t, n, left, right)
+}
+
+fn basis_in(span: isize, knots: &[f64], degree: usize, t: f64, n: &mut [f64], left: &mut [f64], right: &mut [f64]) -> isize {
     n[0] = 1.0;
     for j in 1..=degree {
         let ji = j as isize;
@@ -158,11 +179,12 @@ pub fn basis(knots: &[f64], degree: usize, t: f64, n: &mut [f64], left: &mut [f6
         }
         n[j] = saved;
     }
-    span - d
+    span - degree as isize
 }
 
 impl Spline {
     pub fn eval(&mut self, u: f64, v: f64) -> V3 {
+        let basis = if self.rising { basis_rising } else { basis };
         let first_u = basis(&self.ku, self.du, u, &mut self.nu, &mut self.left, &mut self.right);
         let first_v = basis(&self.kv, self.dv, v, &mut self.nv, &mut self.left, &mut self.right);
         let (mut x, mut y, mut z, mut w) = (0.0, 0.0, 0.0, 0.0);
@@ -297,13 +319,12 @@ impl Spline {
         } else {
             let start = std::mem::take(&mut self.start);
             let measure = |k: usize| length3(sub3([start[k * 5 + 2], start[k * 5 + 3], start[k * 5 + 4]], point));
-            let from: Vec<(f64, f64)> = start.chunks_exact(5).map(|g| (g[0], g[1])).collect();
             let found = settle_among(
-                from.len(),
+                start.len() / 5,
                 self.steps[1] + 1,
                 measure,
                 |k| {
-                    let (u, v) = self.settle_from(from[k], point);
+                    let (u, v) = self.settle_from((start[k * 5], start[k * 5 + 1]), point);
                     (u, v, length3(sub3(self.place(u, v), point)))
                 },
                 best,
@@ -363,6 +384,7 @@ pub fn spline_from(data: &[f64]) -> usize {
     keep(Surface::Spline(Box::new(Spline {
         du,
         dv,
+        rising: rising(&ku) && rising(&kv),
         ku,
         kv,
         rows,
@@ -735,4 +757,31 @@ pub fn grid_normal_of(handle: usize, p: V3) -> V3 {
     let g = grid(handle);
     let (u, v) = g.to_uv(p);
     g.normal_at(u, v)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_span_found_by_halves_is_the_one_found_in_order() {
+        let list = |knots: &[f64], degree: usize, by: fn(&[f64], usize, f64, &mut [f64], &mut [f64], &mut [f64]) -> isize| {
+            (-3..60).map(|k| k as f64 / 8.0).chain([f64::NAN]).map(|t| {
+                let (mut n, mut left, mut right) = (vec![0.0; degree + 2], vec![0.0; degree + 2], vec![0.0; degree + 2]);
+                (by(knots, degree, t, &mut n, &mut left, &mut right), n.iter().map(|x| x.to_bits()).collect::<Vec<_>>())
+            }).collect::<Vec<_>>()
+        };
+        let knots: [(&[f64], usize); 5] = [
+            (&[0.0, 0.0, 1.0, 1.0], 1),
+            (&[0.0, 0.0, 0.0, 1.0, 2.0, 2.0, 3.5, 5.0, 5.0, 5.0], 2),
+            (&[0.0, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0], 1),
+            (&[0.0, 0.0, 0.0, 0.0, 6.0, 6.0, 6.0, 6.0], 3),
+            (&[0.0, 1.0], 1),
+        ];
+        for (k, degree) in knots {
+            assert!(rising(k));
+            assert!(list(k, degree, basis) == list(k, degree, basis_rising), "{k:?}");
+        }
+        assert!(!rising(&[0.0, 2.0, 1.0]) && !rising(&[0.0, f64::NAN, 1.0]));
+    }
 }

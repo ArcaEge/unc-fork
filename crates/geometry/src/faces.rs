@@ -401,6 +401,11 @@ pub fn spline_surface(numbers: &[f64]) -> SplineSurface {
     let search = |cells: f64| if cells > 48.0 { cells as usize } else { 16 };
     crate::spline_steps(handle, [search(cells_u), search(cells_v)]);
     let (cells_u, cells_v) = (finer(0, cells_u), finer(1, cells_v));
+    // A thread's flank is made of straight lines, and goes round so many times
+    // that sixteen pieces along each would be most of a design's triangles.
+    let straight = |degree: f64, points: usize| degree == 1.0 && points == 2;
+    let few = |degree: f64, points: usize, round: f64, cells: f64| if straight(degree, points) && round > 48.0 { 2.0 } else { cells };
+    let (cells_u, cells_v) = (few(du, columns, cells_v, cells_u), few(dv, rows, cells_u, cells_v));
     let flag = |b: bool| if b { 1.0 } else { 0.0 };
     SplineSurface {
         handle,
@@ -408,5 +413,34 @@ pub fn spline_surface(numbers: &[f64]) -> SplineSurface {
         step: [if closed_u { TWO_PI } else { u1 - u0 } / cells_u, if closed_v { TWO_PI } else { v1 - v0 } / cells_v],
         poles: [flag(pole_v[0]), to_v(v0), flag(pole_v[1]), to_v(v1), flag(pole_u[0]), to_u(u0), flag(pole_u[1]), to_u(u1)],
         derived: false,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A strip of so many eighths of a turn between two helices, made of
+    /// straight lines from one to the other.
+    fn flank(eighths: usize) -> SplineSurface {
+        let along = eighths + 1;
+        let mut n = vec![1.0, 1.0, 4.0, 0.0, 0.0, 1.0, 1.0, along as f64 + 2.0, 0.0];
+        n.extend((0..along).map(|k| k as f64));
+        n.extend([along as f64 - 1.0, 2.0, along as f64]);
+        for radius in [1.0, 1.2] {
+            for k in 0..along {
+                let t = k as f64 / 8.0 * TWO_PI;
+                n.extend([radius * t.cos(), radius * t.sin(), t * 0.05, 1.0, 1.0]);
+            }
+        }
+        spline_surface(&n)
+    }
+
+    #[test]
+    fn a_threads_flank_has_few_pieces_across_and_many_round() {
+        let [short, long] = [flank(2), flank(80)];
+        assert_eq!(short.step[0], 1.0 / 16.0);
+        assert_eq!(long.step[0], 1.0 / 2.0);
+        assert!(80.0 / long.step[1] > 470.0);
     }
 }

@@ -28,9 +28,11 @@ export function quiet() {
 
 // How many bytes of a file it is right to unpack ahead, when each takes about
 // twenty of memory once read: by the memory the browser says there is. One
-// that doesn't say is taken for a computer, unless it has a touch screen.
+// that doesn't say is taken for a computer, unless it has a touch screen. No tab
+// has room for more than MOST at that rate, whatever the computer has.
+const MOST = 128 << 20;
 export function roomAhead() {
     const { deviceMemory: memory, maxTouchPoints: touches = 0 } = globalThis.navigator || {};
-    if (memory === undefined) return touches > 1 ? 4 << 20 : Infinity;
-    return memory >= 8 ? Infinity : memory >= 4 ? 24 << 20 : 0;
+    if (memory === undefined) return touches > 1 ? 4 << 20 : MOST;
+    return memory >= 8 ? MOST : memory >= 4 ? 24 << 20 : 0;
 }

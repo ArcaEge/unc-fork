@@ -4,6 +4,7 @@ import { giveExact } from '../../core/exact.js';
 import { kernelShape } from '../../export/kernel-shape.js';
 import { findUtf16 } from './bytes.js';
 import { centreOfMass, nameOf, surfaceArea } from './names.js';
+import { guidsIn } from './undrawn.js';
 import { place, rotate } from './scene.js';
 
 // The biggest B-rep this reads its history from, unpacked.
@@ -24,15 +25,20 @@ export function lookOf(bulk, id) {
     if (!lookCache.has(bulk)) lookCache.set(bulk, new Map());
     const cache = lookCache.get(bulk);
     if (!cache.has(id)) {
-        const at = findUtf16(bulk, id, 0, bulk.length);
-        let found = null;
-        if (at >= 0) {
-            const text = new TextDecoder('utf-16le').decode(bulk.subarray(at - (at % 2 ? 1 : 0), Math.min(bulk.length, at + 480) & ~1));
-            found = text.slice(36).match(/[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12}/)?.[0] || null;
-        }
-        cache.set(id, found);
+        cache.set(id, lookPast(bulk, findUtf16(bulk, id, 0, bulk.length)));
     }
     return cache.get(id);
+}
+function lookPast(bulk, at) {
+    if (at < 0) return null;
+    const text = new TextDecoder('utf-16le').decode(bulk.subarray(at - (at % 2 ? 1 : 0), Math.min(bulk.length, at + 480) & ~1));
+    return text.slice(36).match(/[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12}/)?.[0] || null;
+}
+// Finds many of them in one go, for lookOf to have.
+export function findLooks(bulk, ids) {
+    if (!lookCache.has(bulk)) lookCache.set(bulk, new Map());
+    const cache = lookCache.get(bulk);
+    for (const [id, places] of guidsIn(bulk, ids.filter((id) => !cache.has(id)))) cache.set(id, lookPast(bulk, places[0] ?? -1));
 }
 
 // The design's bodies at each step, from the modelling kernel's own undo
