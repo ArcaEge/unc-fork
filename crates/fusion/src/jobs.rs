@@ -142,18 +142,21 @@ pub fn key_of(file: u32, surface: [u64; 2], reversed: bool, mv: &Option<Move>, l
     key.push(file as u64);
     key.extend(surface);
     key.push(mv.is_some() as u64 | (reversed as u64) << 1);
-    if let Some(m) = mv {
-        for row in [m.x, m.y, m.z, m.t] {
-            key.push(row.is_some() as u64);
-            key.extend(row.unwrap_or_default().map(f64::to_bits));
-        }
-        key.push(m.scale.to_bits());
-    }
+    write_move(mv, &mut key);
     for ring in loops {
         key.push(ring.len() as u64);
         key.extend(ring.iter().flatten().map(|x| x.to_bits()));
     }
     key
+}
+
+pub fn write_move(mv: &Option<Move>, out: &mut Vec<u64>) {
+    let Some(m) = mv else { return };
+    for row in [m.x, m.y, m.z, m.t] {
+        out.push(row.is_some() as u64);
+        out.extend(row.unwrap_or_default().map(f64::to_bits));
+    }
+    out.push(m.scale.to_bits());
 }
 
 /// The transform and the boundary a key was made from.
@@ -223,6 +226,18 @@ impl Job {
         out.push(self.key.len() as u64);
         out.extend(&self.key);
         self.recipe.write(out);
+    }
+
+    /// The same, but for where in its file it is.
+    pub fn write_alike(&self, out: &mut Vec<u64>) {
+        let from = out.len();
+        self.write(out);
+        // The key starts with the file and where the surface is in it, and a
+        // spline's numbers with where it is.
+        out[from + 1..from + 4].fill(0);
+        if matches!(self.recipe, Recipe::Spline(..)) {
+            out[from + 1 + self.key.len() + 2] = 0;
+        }
     }
 
     /// The job at the start of `words`, and what follows it.

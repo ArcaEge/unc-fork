@@ -17,13 +17,23 @@ import { pace } from '../../core/pace.js';
 import { listZip, unzipEntry } from '../../core/zip.js';
 import { entryEnding } from './bytes.js';
 import { linkTimelines, placeInTimeline, placeReferences, readDesign } from './design.js';
+import { brepMesher } from './exact.js';
 import { getReady, withHistory } from './rollback.js';
 
 const utf8 = new TextDecoder();
 
 // The design in a .f3d or .f3z file. An .f3z holds the design (named by its
 // manifest) beside any designs it references, which are listed, not drawn.
-export async function readFusionFile(buffer, { progress = () => {}, signal } = {}) {
+export async function readFusionFile(buffer, options) {
+    const mesher = brepMesher();
+    try {
+        return await readWith(mesher, buffer, options);
+    } finally {
+        mesher.stop();
+    }
+}
+
+async function readWith(mesher, buffer, { progress = () => {}, signal } = {}) {
     const bytes = new Uint8Array(buffer);
     const entries = listZip(bytes);
     // When Fusion wrote the file out (the zip's own times; Fusion keeps no
@@ -33,7 +43,7 @@ export async function readFusionFile(buffer, { progress = () => {}, signal } = {
     const manifest = entries.get('Manifest.json');
     if (!manifest && !entryEnding(entries, 'Manifest.dat')) throw new Error('not a Fusion design');
     if (!manifest) {
-        const design = await readDesign(bytes, pace(new Map([['', bytes.length]]), progress, signal)(''));
+        const design = await readDesign(bytes, pace(new Map([['', bytes.length]]), progress, signal)(''), mesher);
         placeInTimeline(design);
         return { name: null, references: [], details, ...design };
     }
@@ -54,10 +64,10 @@ export async function readFusionFile(buffer, { progress = () => {}, signal } = {
     if (!rootName) throw new Error('no design in the archive');
     const rootBytes = await unzipEntry(entries.get(rootName));
     const at = pace(new Map(designs.map((name) => [name, entries.get(name).size])), progress, signal);
-    const design = await readDesign(rootBytes, at(rootName));
+    const design = await readDesign(rootBytes, at(rootName), mesher);
     // Designs the root references (an assembly built from other designs)
     // are drawn where it places them.
-    const placedNames = await placeReferences(design, rootBytes, entries, names, { at });
+    const placedNames = await placeReferences(design, rootBytes, entries, names, { at, mesher });
     linkTimelines(design);
     placeInTimeline(design);
     return {

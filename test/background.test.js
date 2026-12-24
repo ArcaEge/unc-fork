@@ -36,9 +36,9 @@ test('room for it is judged by what the browser says', (t) => {
     const room = (value) => { Object.defineProperty(globalThis, 'navigator', { value, configurable: true }); return roomAhead(); };
     assert.equal(room({ deviceMemory: 2, maxTouchPoints: 0 }), 0);
     assert.equal(room({ deviceMemory: 4 }), 24 << 20);
-    assert.equal(room({ deviceMemory: 8, maxTouchPoints: 10 }), Infinity);
+    assert.equal(room({ deviceMemory: 8, maxTouchPoints: 10 }), 128 << 20);
     assert.equal(room({ maxTouchPoints: 5 }), 4 << 20);
-    assert.equal(room({ maxTouchPoints: 0 }), Infinity);
+    assert.equal(room({ maxTouchPoints: 0 }), 128 << 20);
 });
 
 test('a stopped worker fails what waits for it, and another starts', async () => {

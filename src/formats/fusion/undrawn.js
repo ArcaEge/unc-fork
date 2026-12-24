@@ -8,7 +8,7 @@ import { readBrepShape } from './brep.js';
 import { copyBody } from './copies.js';
 import { entryEnding, findUtf16, isTag, lookIdAt, tagsIn, utf16 } from './bytes.js';
 import { readComponents, readShapes } from './components.js';
-import { meshBrep } from './exact.js';
+import { brepMesher } from './exact.js';
 import { bodyLook, readBodies, surfaceArea } from './names.js';
 import { multiply, readString } from './scene.js';
 
@@ -35,6 +35,10 @@ const STEP = 11;
 // line for each occurrence.
 const REACH = 2000;
 const FAR = 60000;
+// The record of a component that holds hundreds of others can itself be that
+// long. The list is always near the start of one of the next few records.
+const NEXT = 4;
+const EARLY = 100;
 // Some records are about one thing in the design, by the path to it. That comes
 // after a one and a count: the ids of a component and of the occurrences it is
 // in, in no set order, each after a one. An id in a linked design has more after
@@ -165,6 +169,7 @@ const STILL = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
 // looked for in one go, by the first hyphen, as a design can link a hundred.
 const HYPHENS = /^[^-]{8}-[^-]{4}-/;
 export function guidsIn(segment, guids) {
+    if (!guids.length) return new Map();
     const found = new Map(guids.map((guid) => [guid, []]));
     const usual = new Map([...found].filter(([guid]) => HYPHENS.test(guid) && guid.length === 36));
     for (const [guid, places] of found) {
@@ -184,6 +189,7 @@ export function guidsIn(segment, guids) {
     return found;
 }
 
+const linked = new WeakMap();
 // Each time the design places another file (an XREF), by its occurrence's id:
 // { guid, at, matrix }. Such an occurrence's record has, some way in, the GUID
 // that `guids` knows the file by, right after where it is in the component it
@@ -191,9 +197,14 @@ export function guidsIn(segment, guids) {
 export function readLinks(segment, guids) {
     const view = new DataView(segment.buffer, segment.byteOffset, segment.byteLength);
     const links = new Map();
-    const found = guidsIn(segment, guids);
+    // A design is asked twice, and can be a hundred megabytes.
+    let found = linked.get(segment);
+    if (found?.for !== guids.join()) {
+        found = { for: guids.join(), places: guidsIn(segment, guids) };
+        linked.set(segment, found);
+    }
     for (const guid of guids) {
-        for (const at of found.get(guid)) {
+        for (const at of found.places.get(guid)) {
             let start = at;
             while (start > at - 6000 && start > 0 && !isTag(segment, start)) start--;
             const id = isTag(segment, start) ? view.getUint32(start + ID, true) : null;
@@ -305,7 +316,10 @@ function namesItself(segment, view, tag) {
 // The ids that a component's record, from `from`, lists: the first list
 // that is all of `those`, its occurrences or its bodies.
 function listOf(segment, view, from, to, those) {
-    for (let at = from + LISTED; at + 4 < to; at++) {
+    return listIn(segment, view, from + LISTED, to, those)?.held || [];
+}
+function listIn(segment, view, from, to, those) {
+    for (let at = from; at + 4 < to; at++) {
         const count = view.getUint32(at, true);
         if (!count || count > 10000 || segment[at + 4] !== 1 || at + 4 + count * STEP > segment.length) continue;
         const held = [];
@@ -314,9 +328,26 @@ function listOf(segment, view, from, to, those) {
             if (!those.has(id)) break;
             held.push(id);
         }
-        if (held.length === count) return held;
+        if (held.length === count) return { at, held };
     }
-    return [];
+    return null;
+}
+
+// The occurrences that a component's record, from `from`, lists, and where.
+export function occurrencesIn(segment, view, from, to, occurrences) {
+    const near = listIn(segment, view, from + LISTED, Math.min(to, from + REACH), occurrences);
+    if (near) return near;
+    const tags = tagsIn(segment);
+    let low = 0;
+    for (let high = tags.length; low < high;) {
+        const middle = (low + high) >> 1;
+        if (tags[middle] <= from) low = middle + 1; else high = middle;
+    }
+    for (const tag of tags.slice(low, low + NEXT)) {
+        const found = tag < to && listIn(segment, view, tag + ID + 8, Math.min(to, tag + EARLY), occurrences);
+        if (found) return found;
+    }
+    return { at: from, held: [] };
 }
 
 // Where everything ended up, in the design as a whole: records that list, in
@@ -361,8 +392,9 @@ export function findBodies(files, shapes) {
 // its B-rep file has. Null when there is nothing to draw. `appearanceOf` gives
 // a face's appearance by its material's id. What it places of other files, which
 // `guids` are for, is in the list's `links`.
-// `at` is told how much of the B-rep files is read, from 0 to 1.
-export async function drawExact(segment, entries, appearanceOf, guids = [], at = async () => {}) {
+// `at` is told how much of the B-rep files is read, from 0 to 1, and `mesher`
+// meshes them.
+export async function drawExact(segment, entries, appearanceOf, guids = [], at = async () => {}, mesher = brepMesher()) {
     const design = readComponents(segment);
     if (!design) return null;
     const view = new DataView(segment.buffer, segment.byteOffset, segment.byteLength);
@@ -394,8 +426,9 @@ export async function drawExact(segment, entries, appearanceOf, guids = [], at =
         if (component.section < 0) continue;
         const next = sections.find((at) => at > component.section) ?? segment.length;
         const end = Math.min(next, component.section + REACH);
-        const far = Math.min(next, component.section + FAR);
-        inside.set(component.id, listOf(segment, view, component.section, end, occurrences));
+        const holds = occurrencesIn(segment, view, component.section, next, occurrences);
+        inside.set(component.id, holds.held);
+        const far = Math.min(next, Math.max(component.section, holds.at - REACH) + FAR);
         bodiesIn.set(component.id, listOf(segment, view, component.section, far, bulbs.bodies));
         component.name = givenName(view, component.section + 100, end) || component.name;
         // Its record names its B-rep file, by the id of what does. One that
@@ -422,7 +455,7 @@ export async function drawExact(segment, entries, appearanceOf, guids = [], at =
             const [id, { entry }] = next;
             const end = far.start(entry.size);
             try {
-                const bodies = await meshBrep(await unzipEntry(entry));
+                const bodies = await mesher.mesh(await unzipEntry(entry));
                 shapes.set(id, bodies.map((body, k) => body && { ...body, k }));
             } catch { /* the rest are still worth drawing */ }
             await end();
@@ -440,11 +473,13 @@ export async function drawExact(segment, entries, appearanceOf, guids = [], at =
         const known = ids.some((body) => now.has(body));
         shapes.set(id, bodies.flatMap((body) => {
             const its = numbered ? keys.get(body?.key) : ids[body?.k];
-            if (!body?.triangles.length || (known && !now.has(its))) return [];
+            // (One whose number the design doesn't have is gone too.)
+            if (!body?.triangles.length || (numbered && its === undefined) || (known && !now.has(its))) return [];
             const at = tags.get(its);
             return [{ ...body, record: records.get(its), hidden: bulbs.hidden.get(its) || false, look: at === undefined ? null : bodyLook(segment, view, at + ID)?.id ?? null }];
         }));
     }
+    appearanceOf.find?.([...new Set([...shapes.values()].flat().flatMap((brep) => brep.faceMaterials || []).filter(Boolean))]);
     // The last file read is kept, as its other bodies are likely to be next.
     let last = {};
     const readShape = async (entry, k) => {
@@ -459,13 +494,17 @@ export async function drawExact(segment, entries, appearanceOf, guids = [], at =
         if (!made.has(id)) {
             made.set(id, (shapes.get(id) || []).map((brep) => {
                 const { record = {}, hidden } = brep;
-                return {
-                    name: record.name || `Body${record.number ?? brep.k + 1}`, triangles: brep.triangles, normals: brep.normals,
-                    edges: brep.edges, edgeStarts: brep.edgeStarts, faceStarts: brep.faceStarts,
-                    faceSurfaces: brep.surfaces, fromBrep: true, area: surfaceArea(brep.triangles),
+                if (!mesher.firsts.has(brep.triangles)) {
+                    mesher.firsts.set(brep.triangles, {
+                        triangles: brep.triangles, normals: brep.normals, edges: brep.edges, edgeStarts: brep.edgeStarts, faceStarts: brep.faceStarts,
+                        faceSurfaces: brep.surfaces, fromBrep: true, area: surfaceArea(brep.triangles),
+                    });
+                }
+                return Object.assign(copyBody(mesher.firsts.get(brep.triangles)), {
+                    name: record.name || `Body${record.number ?? brep.k + 1}`,
                     ...(hidden ? { hidden } : {}),
                     appearance: record.appearance || brep.look, faceAppearances: Array.from(brep.faceStarts, (_, f) => appearanceOf(brep.faceMaterials?.[f])),
-                };
+                });
             }));
         }
         return made.get(id).map((body) => {

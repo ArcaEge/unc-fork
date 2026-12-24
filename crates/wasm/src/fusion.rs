@@ -57,6 +57,25 @@ pub extern "C" fn sab_bodies(handle: usize, state: u32, number: f64) -> i32 {
     }
 }
 
+/// Finds the design's bodies without meshing them. In `result`, in 32 bits
+/// each, what stands for all they are made from but the numbers the file knows
+/// them by, and then how many there are and those numbers (NaN for none): 1, or
+/// 0 where the file's records don't make sense.
+#[no_mangle]
+pub extern "C" fn sab_alike(handle: usize) -> i32 {
+    unsafe {
+        let Some(sab) = sab(handle) else { return 0 };
+        if sab.walk(None, false).is_err() {
+            return 0;
+        }
+        RESULT = sab.likeness().iter().flat_map(|x| [(x >> 32) as f64, (x & 0xffff_ffff) as f64]).collect();
+        let numbers = sab.numbers();
+        RESULT.push(numbers.len() as f64);
+        RESULT.extend(numbers);
+        1
+    }
+}
+
 /// One body's exact shape, `k` of those sab_bodies gives, as numbers in
 /// `result` (crates/fusion/src/shape.rs says which): 1, or 0 where it has none
 /// or the file's records don't make sense.

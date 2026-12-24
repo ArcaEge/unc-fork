@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { pathToFileURL } from 'node:url';
+import { download } from '../src/core/download.js';
 import { createUnc } from '../src/index.js';
 import { mtl, objBox, stlBox, zipOf } from './files.js';
 
@@ -29,6 +30,15 @@ test('an address is downloaded, with progress', async (t) => {
     assert.deepEqual(events.at(-1), { stage: 'reading' });
     assert.equal(await unc.sizeOf(`${base}/a.stl`), bytes.length);
     await assert.rejects(unc.open(`${base}/gone.stl`), { message: "the file couldn't be fetched (404)" });
+});
+
+test('a download is whole whatever size the server says it is', async () => {
+    const bytes = Uint8Array.from({ length: 5000 }, (_, k) => k);
+    for (const said of [0, 5000, 3000, 1500, 9000, 1e15]) {
+        const body = () => new ReadableStream({ start(c) { for (let at = 0; at < 5000; at += 1000) c.enqueue(bytes.slice(at, at + 1000)); c.close(); } });
+        const got = await download('http://a/b', () => {}, { fetch: async () => new Response(body(), { headers: said ? { 'Content-Length': String(said) } : {} }) });
+        assert.deepEqual(new Uint8Array(got), bytes, `${said}`);
+    }
 });
 
 test('a file on this computer opens like an address', async (t) => {

@@ -3,7 +3,7 @@
 
 import { unzipEntry } from '../../core/zip.js';
 import { ready } from '../../kernels/module.js';
-import { readBrepBodies } from './brep.js';
+import { lookAtBrep, readBrepBodies } from './brep.js';
 import { nameOf, surfaceArea } from './names.js';
 
 // The bodies' exact geometry, or null. Skipped for a very big file, which
@@ -32,6 +32,71 @@ export async function meshBrep(bytes) {
     }
     await ready();
     return readBrepBodies(bytes);
+}
+
+// Meshes many B-rep files, each in one of a few workers, and those with the same
+// bodies in them once: a design made of others' parts can have hundreds of one
+// screw, each in a file of its own. The arrays of such bodies are the same ones,
+// so they aren't to be changed. `stop` ends the workers.
+export function brepMesher() {
+    const known = new Map();
+    const idle = [];
+    const all = new Set();
+    // One ask at a time each, answered by its next message.
+    const ask = (worker, message, transfer = []) => new Promise((resolve, reject) => {
+        worker.onmessage = ({ data }) => { if (data.error) reject(new Error(data.error)); else resolve(data); };
+        worker.onerror = (event) => { event.preventDefault?.(); reject(Object.assign(new Error('worker failed'), { lost: true })); };
+        worker.postMessage(message, transfer);
+    });
+    const end = (worker) => { all.delete(worker); worker.terminate(); };
+    // What the bodies are, and how to mesh them or not.
+    async function look(bytes) {
+        if (typeof Worker !== 'undefined') {
+            let worker = idle.pop();
+            try {
+                if (!worker) {
+                    worker = new Worker(new URL('./brep-worker.js', import.meta.url), { type: 'module' });
+                    all.add(worker);
+                }
+                const copy = bytes.slice().buffer;
+                const { alike, numbers } = await ask(worker, { look: copy }, [copy]);
+                return {
+                    alike, numbers,
+                    mesh: () => ask(worker, { mesh: true }).then(({ bodies }) => bodies, (error) => { end(worker); throw error; }),
+                    done: () => { if (all.has(worker)) idle.push(worker); },
+                };
+            } catch (error) {
+                if (worker) end(worker);
+                if (worker && !error.lost) throw error;
+                // A browser that can't start one reads them here.
+            }
+        }
+        await ready();
+        return lookAtBrep(bytes);
+    }
+    return {
+        // The first body made with each array of triangles, for the rest to be
+        // copies of.
+        firsts: new WeakMap(),
+        async mesh(bytes) {
+            const { alike, numbers, mesh, done } = await look(bytes);
+            let bodies = alike && known.get(alike);
+            if (bodies) done();
+            else {
+                bodies = (async () => { try { return await mesh(); } finally { done(); } })();
+                if (alike) known.set(alike, bodies);
+            }
+            return (await bodies).map((body, k) => {
+                if (!body || !numbers) return body;
+                const { key, ...rest } = body;
+                return Number.isFinite(numbers[k]) ? { ...rest, key: numbers[k] } : rest;
+            });
+        },
+        stop() {
+            all.forEach(end);
+            idle.length = 0;
+        },
+    };
 }
 
 // Each drawn face's exact surface (a cylinder's radius and axis, a plane,

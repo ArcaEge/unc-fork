@@ -603,6 +603,53 @@ impl Sab {
         w.bodies.into_iter().map(|body| body.map(|b| b.finish(&w.made)).transpose()).collect()
     }
 
+    /// Two numbers that stand for all that the bodies being meshed are made
+    /// from but their numbers, which another file with the same ones has too.
+    pub fn likeness(&self) -> [u64; 2] {
+        let Some(w) = self.walking.as_ref() else { return [0; 2] };
+        let mut words: Vec<u64> = Vec::new();
+        for body in &w.bodies {
+            let Some(b) = body else {
+                words.push(0);
+                continue;
+            };
+            words.extend([1, b.slots.len() as u64, b.edges.len() as u64]);
+            jobs::write_move(&b.mv, &mut words);
+            for slot in &b.slots {
+                match slot {
+                    Slot::Done(_) => words.push(0),
+                    Slot::Job(k) => {
+                        words.push(1);
+                        if let Some(job) = &w.jobs[*k] {
+                            job.write_alike(&mut words);
+                        }
+                    }
+                }
+            }
+            for points in &b.edges {
+                words.push(points.len() as u64);
+                words.extend(points.iter().flatten().map(|x| x.to_bits()));
+            }
+            for material in &b.materials {
+                let text = material.as_deref().unwrap_or_default();
+                words.push(text.len() as u64);
+                words.extend(text.iter().map(|&c| c as u64));
+            }
+        }
+        [0x9e37_79b9_7f4a_7c15, 0xc2b2_ae3d_27d4_eb4f].map(|seed| {
+            let mixed = words.iter().fold(seed, |sum: u64, &word| {
+                let x = (sum ^ word).wrapping_mul(seed);
+                x ^ (x >> 29)
+            });
+            mixed ^ words.len() as u64
+        })
+    }
+
+    /// The numbers that the bodies being meshed are known by.
+    pub fn numbers(&self) -> Vec<f64> {
+        self.walking.as_ref().map_or(Vec::new(), |w| w.bodies.iter().map(|body| body.as_ref().map_or(f64::NAN, |b| b.finished)).collect())
+    }
+
     /// Forgets the state being meshed, but not the faces it has so far.
     pub fn leave(&mut self) {
         self.walking = None;

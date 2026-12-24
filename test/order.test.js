@@ -87,6 +87,12 @@ test('a part comes in with the step that made it, and never before what it is in
     ]);
 });
 
+test('steps have a name where nothing could be drawn', () => {
+    const design = { components: null, timeline: [step('Sketch1', 0, 5), step(null, 5, 15), step(null, 15, 30, { command: 'RemoveBody' })] };
+    placeInTimeline(design);
+    assert.deepEqual(design.timeline.map(({ name }) => name), ['Sketch1', 'Unnamed step', 'RemoveBody']);
+});
+
 test('a part drawn from its exact shape goes by the occurrence it says it is', () => {
     const design = {
         components: [

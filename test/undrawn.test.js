@@ -6,7 +6,8 @@ import assert from 'node:assert/strict';
 import { readComponents, readShapes } from '../src/formats/fusion/components.js';
 import { copyBody, moveBody } from '../src/formats/fusion/copies.js';
 import { placeComponent } from '../src/formats/fusion/scene.js';
-import { readInside, readLinks, readOff } from '../src/formats/fusion/undrawn.js';
+import { brepMesher } from '../src/formats/fusion/exact.js';
+import { occurrencesIn, readInside, readLinks, readOff } from '../src/formats/fusion/undrawn.js';
 
 const ascii = (text) => [...new TextEncoder().encode(text)];
 const wide = (text) => [...text].flatMap((letter) => [letter.charCodeAt(0), 0]);
@@ -82,6 +83,49 @@ const path = (id, own, inner, rest) => {
 };
 const ids = (list) => [...u32(list.length), ...list.flatMap((id) => [1, ...u32(id), ...new Array(6).fill(0)])];
 const listing = (list) => record('519', 6, 200, { 21: ids(list) });
+
+test('a component whose own record is very long still has its list of parts', () => {
+    const occurrences = new Map([40, 41, 42].map((id) => [id, {}]));
+    const near = new Uint8Array([...record('457', 3, 700), ...record('284', 6, 200, { 41: ids([40, 41]) })]);
+    assert.deepEqual(occurrencesIn(near, new DataView(near.buffer), 0, near.length, occurrences).held, [40, 41]);
+    const far = new Uint8Array([...record('457', 3, 70000), ...record('300', 5, 60), ...record('284', 6, 200, { 41: ids([42, 40]) }), ...record('300', 7, 90, { 41: ids([41]) })]);
+    const view = new DataView(far.buffer);
+    assert.deepEqual(occurrencesIn(far, view, 0, far.length, occurrences), { at: 70060 + 41, held: [42, 40] });
+    // Not one in what comes long after, nor in the next component.
+    const none = new Uint8Array([...record('457', 3, 70000), ...[5, 6, 7, 8].flatMap((id) => record('300', id, 60)), ...record('284', 9, 200, { 41: ids([42, 40]) })]);
+    assert.deepEqual(occurrencesIn(none, new DataView(none.buffer), 0, none.length, occurrences).held, []);
+    assert.deepEqual(occurrencesIn(far, view, 0, 70000, occurrences).held, []);
+});
+
+test('files with the same bodies in them are meshed once', async (t) => {
+    const was = globalThis.Worker;
+    const [workers, meshed, ended] = [new Set(), [], []];
+    // Its files are two bytes: what the body is, and its number.
+    globalThis.Worker = class {
+        constructor() { workers.add(this); }
+        postMessage(data) {
+            if (data.look) this.file = new Uint8Array(data.look);
+            const [kind, key] = this.file;
+            if (data.mesh) meshed.push(kind);
+            const answer = data.look ? { alike: `${kind}`, numbers: [NaN, key] } : kind === 9 ? { error: 'broken' } : { bodies: [null, { triangles: Float32Array.of(kind), key }] };
+            setTimeout(() => this.onmessage({ data: answer }), 1);
+        }
+        terminate() { ended.push(this); }
+    };
+    t.after(() => { globalThis.Worker = was; });
+    const mesher = brepMesher();
+    const files = [[1, 10], [1, 11], [2, 12], [1, 13], [9, 14]].map((bytes) => mesher.mesh(Uint8Array.from(bytes)));
+    await assert.rejects(files.pop(), { message: 'broken' });
+    const [a, b, c, d] = await Promise.all(files);
+    assert.deepEqual([a, b, c, d].map((bodies) => [bodies[0], bodies[1].key]), [[null, 10], [null, 11], [null, 12], [null, 13]]);
+    assert.ok(a[1].triangles === b[1].triangles && a[1].triangles === d[1].triangles && a[1].triangles !== c[1].triangles);
+    assert.deepEqual(meshed.sort(), [1, 2, 9]);
+    const count = workers.size;
+    assert.equal((await mesher.mesh(Uint8Array.of(2, 15)))[1].triangles, c[1].triangles);
+    assert.equal(workers.size, count);
+    mesher.stop();
+    assert.equal(ended.length, count);
+});
 
 test('what was hidden goes by all it is in, and by the records that still count', () => {
     const bulb = (id, chain, shown, inner = []) => path(id, [500, ...chain], inner, [0, shown, ...ids([...chain, ...inner])]);

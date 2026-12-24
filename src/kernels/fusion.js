@@ -36,6 +36,17 @@ export function sabBodies(file, number) {
     return bodiesFrom(e, state);
 }
 
+// What the design's bodies are made from, without meshing them: `alike`, which
+// another file with the same ones has too, and `numbers`, those that the file
+// knows them by. Null where they can't be read.
+export function sabAlike(file) {
+    const e = exportsOf();
+    if (!e.sab_alike(file)) return null;
+    const [a, b, c, d, count] = new Float64Array(e.memory.buffer, e.result(), 5);
+    const numbers = Array.from(new Float64Array(e.memory.buffer, e.result() + 40, count));
+    return { alike: [a, b, c, d].join(), numbers };
+}
+
 // sab_bodies' results: for each body 0 (none) or 1, which of the finished
 // model's bodies it is (or, for the design's, the number it knows the body
 // by), its face count and its arrays' lengths, then each

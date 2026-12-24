@@ -9,7 +9,7 @@
 // each body's lumps, shells, faces, loops and edges, meshed on the faces'
 // planes, cylinders and cones, spheres, tori and B-spline surfaces.
 
-import { closeSab, openSab, sabBodies, sabShape, sabStates } from '../../kernels/fusion.js';
+import { closeSab, openSab, sabAlike, sabBodies, sabShape, sabStates } from '../../kernels/fusion.js';
 
 // Every body of the saved design, in Fusion's order (Body1 first), each as
 // the display bodies are: non-indexed triangles with normals, where each
@@ -23,6 +23,14 @@ export function readBrepBodies(bytes) {
     } finally {
         closeSab(file);
     }
+}
+
+// The same in two parts, for bodies that may have been meshed already: what they
+// are made from, which other files' can be too (sabAlike), and `mesh()`, which
+// gives them. `done()` lets go of the file.
+export function lookAtBrep(bytes) {
+    const file = openSab(bytes);
+    return { ...sabAlike(file), mesh: () => sabBodies(file, null), done: () => closeSab(file) };
 }
 
 // The exact shape of the `k`-th of them, as numbers (sabShape).

@@ -8,6 +8,8 @@
 
 use crate::earcut::earcut;
 use crate::{hypot, jmax, jmin, truthy, V3};
+use std::cell::RefCell;
+use std::collections::HashMap;
 
 const PI: f64 = std::f64::consts::PI;
 const TWO_PI: f64 = PI * 2.0;
@@ -1043,12 +1045,21 @@ pub fn on_surface(surface: &Surface, loops: &[Vec<V3>]) -> Option<Piece> {
             (0..=count).map(|k| lo + ((hi - lo) * k as f64) / count as f64).collect()
         })
         .collect();
-    let corner = |uv: V2| -> (V3, V3) {
+    let work_out = |uv: V2| -> (V3, V3) {
         let p = surface.from_uv(uv);
         match surface.normal_uv(uv) {
             Some(n) => (p, scale3(n, turn)),
             None => (p, normal_at(p)),
         }
+    };
+    // Six triangles meet at most corners, and these take long to work out.
+    let slow = matches!(surface.shape, Shape::Spline { .. } | Shape::Grid { .. } | Shape::Helix { .. });
+    let known: RefCell<HashMap<[u64; 2], (V3, V3)>> = RefCell::default();
+    let corner = |uv: V2| -> (V3, V3) {
+        if !slow {
+            return work_out(uv);
+        }
+        *known.borrow_mut().entry(uv.map(f64::to_bits)).or_insert_with(|| work_out(uv))
     };
     let boxes: Vec<[V2; 2]> = rings
         .iter()

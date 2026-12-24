@@ -8,7 +8,7 @@ import { designEntries, entryEnding, findUtf16 } from './bytes.js';
 import { nameComponentSketches, nameComponents, readComponents } from './components.js';
 import { describeFaces, drawHiddenBodies, readBreps } from './exact.js';
 import { copyBody, undo } from './copies.js';
-import { exactEntry, lookOf, readHistoryOf } from './history.js';
+import { exactEntry, findLooks, lookOf, readHistoryOf } from './history.js';
 import { bodyRecords, nameBodies, nameSketches, readBodies, readBodyRecords, readRootName, readUpAxis } from './names.js';
 import { copyGroup, multiply, placeComponent, sceneIn } from './scene.js';
 import { drawExact, PLACE, readInside, readLinks, readOccurrences, readOff, rigidAt, sorted } from './undrawn.js';
@@ -45,8 +45,9 @@ function fewAtOnce(jobs, most) {
     return results;
 }
 
-// `at` is told how far it is, from 0 to 1, and gives the page a turn.
-export async function readDesign(bytes, at = async () => {}) {
+// `at` is told how far it is, from 0 to 1, and gives the page a turn. `mesher`
+// is brepMesher's, one for all the designs in a file.
+export async function readDesign(bytes, at = async () => {}, mesher = undefined) {
     const entries = designEntries(listZip(bytes));
     const world = entryEnding(entries, 'OGS/DefaultScene/world');
     const stream = entryEnding(entries, 'OGS/DefaultScene/stream_mesh_000');
@@ -131,7 +132,8 @@ export async function readDesign(bytes, at = async () => {}) {
         }
     } else if (!components && bulk) {
         const guids = (await readReferences(entries)).map(({ guid }) => guid);
-        components = await drawExact(bulk, entries, (id) => (id ? lookOf(bulk, id) : null), guids, (part) => at(0.15 + 0.75 * part)).catch((error) => { if (error.name === 'AbortError') throw error; return null; });
+        const appearanceOf = Object.assign((id) => (id ? lookOf(bulk, id) : null), { find: (ids) => findLooks(bulk, ids) });
+        components = await drawExact(bulk, entries, appearanceOf, guids, (part) => at(0.15 + 0.75 * part), mesher).catch((error) => { if (error.name === 'AbortError') throw error; return null; });
         linkPlaces = components?.links || [];
         const histories = (components || []).map((component) => component.entry || null);
         if (histories.some(Boolean)) {
@@ -309,7 +311,7 @@ async function readReferences(entries) {
 // doubles. Each referenced design's components join the ones of the design it
 // is in, moved there, the referenced design's own root named as Fusion names
 // it, with its version. Returns the names of the designs placed.
-export async function placeReferences(design, bytes, entries, names, { placed = new Set(), inside = [], left = { reads: MOST_READ }, at: told = () => undefined } = {}) {
+export async function placeReferences(design, bytes, entries, names, { placed = new Set(), inside = [], left = { reads: MOST_READ }, at: told = () => undefined, mesher } = {}) {
     if (!design.components) return placed;
     findWays(design.components);
     const own = designEntries(listZip(bytes));
@@ -329,8 +331,8 @@ export async function placeReferences(design, bytes, entries, names, { placed = 
     const links = readLinks(bulk, references.map(({ guid }) => guid));
     const read = async (file, itsBytes) => {
         if (left.reads-- <= 0) throw new Error('too many linked designs');
-        const linked = await readDesign(itsBytes, told(file));
-        if (inside.length < DEEPEST) await placeReferences(linked, itsBytes, entries, names, { placed, inside: [...inside, file], left, at: told });
+        const linked = await readDesign(itsBytes, told(file), mesher);
+        if (inside.length < DEEPEST) await placeReferences(linked, itsBytes, entries, names, { placed, inside: [...inside, file], left, at: told, mesher });
         return linked;
     };
     // Read a few at once, and put in in order.
@@ -449,7 +451,10 @@ export function linkTimelines(design) {
 // The steps with no name of their own are named after what they put in.
 export function placeInTimeline(design) {
     const { components, timeline } = design;
-    if (!components || !timeline.some((step) => step.makes)) return;
+    if (!components || !timeline.some((step) => step.makes)) {
+        for (const step of timeline) step.name ??= step.command || 'Unnamed step';
+        return;
+    }
     // (One drawn from its exact shape says which occurrence it is itself.)
     const occurrences = components.map((component) => {
         if (component.reference) return null;
