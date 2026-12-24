@@ -47,6 +47,8 @@ const COUNT = 20;
 const ENTRY = 15;
 const LINKED = 64;
 const DEEPEST = 40;
+// What comes next in one that doesn't list what it is in again.
+const UNLISTED = 3;
 // How far past the path a place is, and an appearance in a record without one.
 const PLACED = 2;
 const BARE_LOOK = 30;
@@ -254,25 +256,48 @@ function pathAt(segment, view, tag) {
 // each. One record lists them, near its start. Others have been given up since:
 // what a part had before it was moved into another, say.
 const LIST = 21;
+const digitsAt = (segment, tag) => String.fromCharCode(segment[tag + 4], segment[tag + 5], segment[tag + 6]);
 const kept = new WeakMap();
 function pathRecords(segment, view) {
     if (kept.has(segment)) return kept.get(segment);
     const paths = new Map();
+    const bare = new Map();
     // (A design can be in here twice, as it is now first.)
     for (const tag of tagsIn(segment)) {
-        const path = !paths.has(view.getUint32(tag + ID, true)) && pathAt(segment, view, tag);
-        if (path) paths.set(view.getUint32(tag + ID, true), path);
+        if (tag + COUNT + 4 > segment.length) break;
+        const id = view.getUint32(tag + ID, true);
+        const path = !paths.has(id) && pathAt(segment, view, tag);
+        if (path) paths.set(id, { ...path, digits: digitsAt(segment, tag) });
+        else if (!bare.has(id) && !segment[tag + COUNT - 1]) bare.set(id, digitsAt(segment, tag));
     }
     let best = [];
     for (const tag of tagsIn(segment)) {
         const count = tag + LIST + 4 <= segment.length ? view.getUint32(tag + LIST, true) : 0;
-        if (count <= best.length || count > paths.size || tag + LIST + 4 + count * STEP > segment.length) continue;
+        if (count <= best.length || count > paths.size + bare.size || tag + LIST + 4 + count * STEP > segment.length) continue;
         const ids = [];
-        for (let at = tag + LIST + 4; ids.length < count && segment[at] === 1 && paths.has(view.getUint32(at + 1, true)); at += STEP) ids.push(view.getUint32(at + 1, true));
-        if (ids.length === count) best = ids;
+        for (let at = tag + LIST + 4; ids.length < count && segment[at] === 1; at += STEP) {
+            const id = view.getUint32(at + 1, true);
+            if (!paths.has(id) && !bare.has(id)) break;
+            ids.push(id);
+        }
+        if (ids.length < count) continue;
+        // One can be about nothing any more, and has no path. It is of the
+        // same class as some that have.
+        const classes = new Set(ids.map((id) => paths.get(id)?.digits));
+        if (ids.every((id) => paths.has(id) || classes.has(bare.get(id)))) best = ids;
     }
-    kept.set(segment, best.map((id) => paths.get(id)));
+    const those = best.flatMap((id) => paths.get(id) || []);
+    // Those of one class say where it is.
+    const placed = new Map();
+    for (const { digits, end } of those) if (rigidAt(view, end + PLACED)) placed.set(digits, (placed.get(digits) || 0) + 1);
+    const most = [...placed].sort((a, b) => b[1] - a[1])[0]?.[0];
+    kept.set(segment, those.map((path) => ({ ...path, places: path.digits === most })));
     return kept.get(segment);
+}
+// Where the record puts what it is about, if it says. One of nowhere else than
+// where the design is has a one and no matrix.
+function placeOf(segment, view, { end, places }) {
+    return rigidAt(view, end + PLACED) || (places && !segment[end] && segment[end + 1] === 1 ? STILL.slice() : null);
 }
 export const sorted = (ids) => ids.slice().sort((a, b) => a - b).join();
 
@@ -281,29 +306,37 @@ export const sorted = (ids) => ids.slice().sort((a, b) => a - b).join();
 // and those in the linked one, sorted.
 export function readInside(segment) {
     const view = new DataView(segment.buffer, segment.byteOffset, segment.byteLength);
-    return pathRecords(segment, view).filter(({ own, inner }) => own.length && inner.length).flatMap(({ own, inner, end }) => {
-        const matrix = rigidAt(view, end + PLACED);
+    return pathRecords(segment, view).filter(({ own, inner }) => own.length && inner.length).flatMap((path) => {
+        const { own, inner, end } = path;
+        const matrix = placeOf(segment, view, path);
         const look = matrix ? null : lookIdAt(segment, view, end + BARE_LOOK)?.id || null;
         return matrix || look ? [{ own: sorted(own), inner: sorted(inner), matrix, look }] : [];
     });
 }
 
-// What was hidden or shown again, by the ids of the occurrences it is in, the
-// outermost first: whether it is hidden now. The record has whether it is shown
-// after its path, and then those ids in order. One that has since been put
+// What was hidden or shown again: a function that says whether what is in the
+// occurrences of `chain`, the outermost first, is hidden now, or undefined. `id`
+// is its component's, left out for a linked design as a whole. The record has
+// whether it is shown after its path, and then those occurrences in order, or
+// nothing, and then it goes by all in its path. One that has since been put
 // inside something else goes by another path, and what it had is left behind.
 export function readOff(segment) {
     const view = new DataView(segment.buffer, segment.byteOffset, segment.byteLength);
     const off = new Map();
+    const whole = new Map();
     for (const path of pathRecords(segment, view)) {
-        if (path.end + 6 > segment.length || segment[path.end] || segment[path.end + 1] > 1) continue;
+        if (path.places || path.end + 7 > segment.length || segment[path.end] || segment[path.end + 1] > 1) continue;
         const count = view.getUint32(path.end + 2, true);
         const ids = [...path.own, ...path.inner];
+        if (!count && segment[path.end + 6] === UNLISTED) {
+            whole.set(sorted(ids), !segment[path.end + 1]);
+            if (path.inner.length === 1) whole.set(`link ${sorted(path.own)}`, !segment[path.end + 1]);
+        }
         if (!count || count > ids.length || path.end + 6 + count * STEP > segment.length) continue;
         const chain = Array.from({ length: count }, (_, k) => path.end + 6 + k * STEP).map((at) => (segment[at] === 1 && !view.getUint32(at + 5, true) ? view.getUint32(at + 1, true) : 0));
         if (chain.every((id) => ids.includes(id))) off.set(chain.join(), !segment[path.end + 1]);
     }
-    return off;
+    return (chain, id) => off.get(chain.join()) ?? whole.get(id === undefined ? `link ${sorted(chain)}` : sorted([...chain, id]));
 }
 
 // Whether the record at `tag` goes on to write its own id out, after an
@@ -361,12 +394,12 @@ function readPlaces(segment, view) {
         if (path.inner.length > 1 || path.own.length + path.inner.length < 2) continue;
         const key = `${path.inner.length ? 'link ' : ''}${sorted(path.own)}`;
         const at = path.end + PLACED;
-        const matrix = rigidAt(view, at);
+        const matrix = placeOf(segment, view, path);
         let look = matrix ? null : lookIdAt(segment, view, path.end + BARE_LOOK)?.id;
         if (!matrix && !look) continue;
         // After a place the ids come once more, wider apart, and then the
         // appearance it has there, if it was given one.
-        const from = at + 128 + 26 * path.own.length;
+        const from = at + (rigidAt(view, at) ? 128 : 0) + 26 * path.own.length;
         for (let k = from; matrix && !path.inner.length && k < from + 112 && k + 76 < segment.length && !look; k++) {
             if (view.getUint32(k, true) < 36 || segment[k + 1] > 15 || segment[k + 5] || segment[k + 7]) continue;
             look = utf16.decode(segment.subarray(k + 4, k + 76)).match(LOOK)?.[0] || null;
@@ -375,6 +408,13 @@ function readPlaces(segment, view) {
         places.set(key, { matrix: matrix || known?.matrix || null, look: look || known?.look || null });
     }
     return places;
+}
+
+// The B-rep file a component's record names first can be one that a feature took a
+// body from, with none of the `bodies` it lists: then its own is the one that has.
+export function ownFile(shape, bodies, shapes) {
+    if (!shape || bodies.some((body) => shape.bodies.includes(body))) return shape;
+    return shapes.find((other) => other.name.endsWith('.smbh') && bodies.some((body) => other.bodies.includes(body))) || shape;
 }
 
 // A design can keep its bodies in two B-rep files, one of them with the modelling
@@ -434,7 +474,7 @@ export async function drawExact(segment, entries, appearanceOf, guids = [], at =
         // Its record names its B-rep file, by the id of what does. One that
         // doesn't, and is all there is, has the only one there is. (A .smb file
         // is what some feature brought in, where there are .smbh ones.)
-        let shape = named.get(component.brep);
+        let shape = ownFile(named.get(component.brep), bodiesIn.get(component.id), [...named.values()]);
         for (let at = component.section + LISTED; at + 8 <= far && !shape; at++) {
             if (segment[at - 1] === 1 && !view.getUint32(at + 4, true)) shape = shapesById.get(view.getUint32(at, true));
             if (shape && whole.length && !shape.name.endsWith('.smbh')) shape = null;
@@ -545,8 +585,8 @@ export async function drawExact(segment, entries, appearanceOf, guids = [], at =
             const since = within(matrix);
             const moved = (moves.get(occurrence) || []).find(([first]) => near(first, put || STILL) || near(first, since || STILL));
             const now = placed?.matrix || moved?.[1] || since;
-            if (guid) list.links.push({ id: occurrence, at, matrix: now, parent: here, look: placed?.look || null, off: off.get(along.join()) || false });
-            else add(child, now, put, placed?.look || null, id === rootComponent ? null : here, along, off.get(along.join()));
+            if (guid) list.links.push({ id: occurrence, at, matrix: now, parent: here, look: placed?.look || null, off: off(along) || false });
+            else add(child, now, put, placed?.look || null, id === rootComponent ? null : here, along, off(along, child));
         }
     };
     add(rootComponent, null, null, null, null, []);

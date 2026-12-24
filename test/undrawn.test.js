@@ -7,7 +7,7 @@ import { readComponents, readShapes } from '../src/formats/fusion/components.js'
 import { copyBody, moveBody } from '../src/formats/fusion/copies.js';
 import { placeComponent } from '../src/formats/fusion/scene.js';
 import { brepMesher } from '../src/formats/fusion/exact.js';
-import { occurrencesIn, readInside, readLinks, readOff } from '../src/formats/fusion/undrawn.js';
+import { occurrencesIn, ownFile, readInside, readLinks, readOff } from '../src/formats/fusion/undrawn.js';
 
 const ascii = (text) => [...new TextEncoder().encode(text)];
 const wide = (text) => [...text].flatMap((letter) => [letter.charCodeAt(0), 0]);
@@ -135,8 +135,36 @@ test('what was hidden goes by all it is in, and by the records that still count'
         // Given up, and written again as it once was.
         ...bulb(13, [43], 0), ...bulb(14, [44], 1), ...bulb(14, [44], 0), ...record('300', 15, 40),
     ]);
-    assert.deepEqual([...readOff(segment)], [['40', true], ['41,42', false], ['41,77', true], ['44', false]]);
-    for (let k = 0; k < segment.length; k += 53) assert.ok(readOff(segment.slice(0, k)).size <= 4);
+    const off = readOff(segment);
+    assert.deepEqual([[40], [41, 42], [41, 77], [44], [43], [42]].map((chain) => off(chain, 500)), [true, false, true, false, undefined, undefined]);
+    for (let k = 0; k < segment.length; k += 53) assert.notEqual(readOff(segment.slice(0, k))([40], 500), false);
+});
+
+test('what was hidden is so too where the record leaves out what it is in', () => {
+    const bulb = (id, own, inner = []) => path(id, own, inner, [0, 0, ...u32(0), 3, ...u32(1), ...u32(9), 1, 2, 0]);
+    const place = (id, own, rest) => path(id, own, [], rest).with(6, 57);
+    const matrix = [1, 0, 0, 5, 0, 1, 0, 6, 0, 0, 1, 7, 0, 0, 0, 1];
+    const segment = new Uint8Array([
+        // One of those listed is about nothing any more, and has no path.
+        ...listing([10, 11, 12, 13, 14, 15]), ...bulb(10, [40, 500]), ...bulb(11, [41, 42, 501]), ...bulb(12, [43], [600]), ...record('324', 13, 300),
+        ...place(14, [44, 502], [0, 0, ...doubles(matrix)]), ...place(15, [45, 503], [0, 1, ...u32(0), 3, ...u32(1)]), ...record('300', 16, 300),
+    ]);
+    const off = readOff(segment);
+    assert.deepEqual([off([40], 500), off([41, 42], 501), off([43]), off([43], 600)], [true, true, true, true]);
+    // Of another component, in something else, or only placed.
+    assert.deepEqual([off([40], 501), off([42], 501), off([44], 502), off([45], 503), off([40])], [undefined, undefined, undefined, undefined, undefined]);
+});
+
+test('a component has the file with its bodies, not one a feature took a body from', () => {
+    const [own, other, brought] = [{ name: 'a.smbh', bodies: [1, 2] }, { name: 'b.smbh', bodies: [3] }, { name: 'c.smb', bodies: [4] }];
+    const shapes = [brought, other, own];
+    assert.equal(ownFile(other, [1], shapes), own);
+    assert.equal(ownFile(brought, [2], shapes), own);
+    assert.equal(ownFile(other, [3], shapes), other);
+    // None has what it lists, or it lists none.
+    assert.equal(ownFile(other, [4], shapes), other);
+    assert.equal(ownFile(other, [], shapes), other);
+    assert.equal(ownFile(undefined, [1], shapes), undefined);
 });
 
 test('a design says where it has a part of one it links to', () => {
