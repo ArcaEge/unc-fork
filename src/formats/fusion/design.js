@@ -262,7 +262,7 @@ function settleInside(design, first) {
     for (let k = first; k < components.length; k++) {
         const component = components[k];
         const { id, chain } = ways.get(component);
-        const hidden = off.get(chain.join());
+        const hidden = off(chain, id);
         if (hidden !== undefined && (hidden || component.off)) component.off = hidden;
         const to = k > first && inside.get(`${own} in ${sorted([id, ...chain.slice(link.length)])}`);
         let move = moves.get(component.parent) || null;
