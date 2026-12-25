@@ -20,7 +20,7 @@ Not read: designs an assembly links to that aren't in the archive (listed in `re
 
 ## FreeCAD: `.FCStd`
 
-A zip of XML and exact shapes in OpenCascade's text form, meshed by OpenCascade. Features have their properties, rollback uses the shape each feature saved, and the Assembly workbench's joints are read. Links to other documents are followed when those are beside it.
+A zip of XML and exact shapes in OpenCascade's text form, meshed by OpenCascade. Features have their properties, rollback uses the shape each feature saved, and the Assembly workbench's joints are read, with their angle and length limits. Links to other documents are followed when those are beside it.
 
 Shapes are exported to STEP with their own surfaces and curves.
 

@@ -7,10 +7,12 @@
 // design's coordinates. Components fastened together move as one cluster.
 // Dragging one moves it as near the pointer as its joints allow, and every
 // cluster joined to it, directly, through others or by a gear, rack or screw
-// relation (design.relations), moves too so each joint still holds.
+// relation (design.relations), moves too so each joint still holds. A joint
+// may have limits ({ turn, slide }, each [min, max] from where it was drawn),
+// and a drag stops where one is reached.
 
 import { add, cross, distance, dot, scale, unit } from '../core/vectors.js';
-import { createSolver } from './solver.js';
+import { createSolver, invert, IDENTITY, limitsOf, multiply, past, turnAbout } from './solver.js';
 
 // Past this many parts moving together, solving each pointer move would
 // stall the page.
@@ -142,7 +144,7 @@ export function createMechanism(design, { centre = null, size = null } = {}) {
         const b = partOf(link.kb);
         if (a === b) continue;
         bySource.set(link.source, solverJoints.length);
-        solverJoints.push({ a, b, type: link.type, frame: link.frame.slice() });
+        solverJoints.push({ a, b, type: link.type, frame: link.frame.slice(), limits: link.limits || null });
     }
     const relations = (design.relations || [])
         .map((r) => ({ ...r, first: bySource.get(r.first), second: bySource.get(r.second) }))
@@ -173,8 +175,9 @@ export function createMechanism(design, { centre = null, size = null } = {}) {
         solves: (cluster) => Boolean(solver) && solver.reach(cluster.index).length <= SOLVE_LIMIT,
         // What a cluster's joint lets it do: null for no joint (it moves
         // freely), { locked, label } where it can't move, { free, label } for
-        // a joint that isn't enforced, else { move, turn, label, name, frame }
-        // with the frame where the parts were drawn. `solved` false says the
+        // a joint that isn't enforced, else { move, turn, label, name, frame,
+        // limits } with the frame where the parts were drawn, and limits
+        // ({ turn, slide }) or null. `solved` false says the
         // solver isn't to be used, which locks a part joined in a loop: only
         // the solver can move it without pulling a joint apart.
         motion(cluster, { solved = this.solves(cluster) } = {}) {
@@ -184,7 +187,7 @@ export function createMechanism(design, { centre = null, size = null } = {}) {
             if (!joint) return null;
             const dof = DOF[joint.type];
             if (!dof) return { free: true, label: joint.label || 'Not enforced' };
-            return { ...dof, name: joint.name, frame: joint.frame };
+            return { ...dof, name: joint.name, frame: joint.frame, limits: limitsOf(joint) };
         },
         // Every cluster's new pose after dragging cluster number `index`, from
         // the poses now. A pose is a 4x4 in column order from where the parts
@@ -192,6 +195,29 @@ export function createMechanism(design, { centre = null, size = null } = {}) {
         // in the cluster's drawn coordinates, where it should go, and the
         // rotation wanted (a 4x4) or null.
         drag: (poses, index, goal) => solver.drag(poses, index, goal),
+        // For a drag the solver doesn't follow: the move (a 4x4, column
+        // order, in the design's coordinates) that brings cluster number
+        // `index`, and what moves with it, back within its own joint's
+        // limits, given every cluster's pose now; null when it is within
+        // them. Turns are read within half a turn here.
+        limit(poses, index) {
+            const cluster = list[index];
+            const link = cluster?.joint;
+            const limits = link && limitsOf(link);
+            if (!limits) return null;
+            const poseOf = (k) => (k === -1 ? IDENTITY : poses[clusters.get(k).index]);
+            const a = multiply(poseOf(link.ka), link.frame);
+            const m = multiply(invert(a), multiply(poseOf(link.kb), link.frame));
+            const turn = limits.turn ? past(turnAbout(m), limits.turn) : 0;
+            const slide = limits.slide ? past(m[14], limits.slide) : 0;
+            if (!turn && !slide) return null;
+            // Turned back and slid back along the joint's axis, as the second
+            // side sees it from the first; the other way for the first side.
+            const c = Math.cos(turn);
+            const s = Math.sin(turn);
+            const back = multiply(multiply(a, [c, -s, 0, 0, s, c, 0, 0, 0, 0, 1, 0, 0, 0, -slide, 1]), invert(a));
+            return clusters.get(link.kb) === cluster ? back : invert(back);
+        },
         // Forgets what the last drags learned, once the parts are put back.
         reset() { solver?.reset(); },
     };
