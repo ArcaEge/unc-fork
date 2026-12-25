@@ -9,7 +9,9 @@
 // matrix in column order (as three.js keeps them) from where it was drawn to
 // where it is now. Each joint holds two parts together at a frame, also a
 // 4x4, given where the parts were drawn. A relation ties the motion of one
-// joint to another's (a gear: one hinge turns `ratio` times the other).
+// joint to another's (a gear: one hinge turns `ratio` times the other). A
+// joint may have limits on how far it turns and slides from where it was
+// drawn, which hold like the joint does, but only once it reaches them.
 //
 // The poses are found by damped least squares (Levenberg-Marquardt): the
 // joints' and relations' errors weigh heavily, the distance from the drag's
@@ -123,10 +125,28 @@ function jointErrors(type, m, size) {
 }
 
 // How far a joint has turned about its z axis, and slid along it.
-const turnAbout = (m) => Math.atan2(m[1] - m[4], m[0] + m[5]);
+export const turnAbout = (m) => Math.atan2(m[1] - m[4], m[0] + m[5]);
 const slideAlong = (m) => m[14];
 const TURNS = new Set(['revolute', 'cylindrical']);
 const SLIDES = new Set(['slider', 'cylindrical']);
+
+// How far a value is past the range [min, max]: zero inside it. Either end
+// may be null, for no limit that way.
+export const past = (value, [min, max]) => (min !== null && value < min ? value - min : max !== null && value > max ? value - max : 0);
+
+// A joint's limits, kept only where its kind can move that way and the
+// range makes sense: { turn, slide }, each [min, max] or null.
+export function limitsOf(joint) {
+    const range = (pair) => {
+        if (!Array.isArray(pair) || pair.length !== 2) return null;
+        const [min, max] = pair.map((v) => (v === null || v === undefined || !Number.isFinite(Number(v)) ? null : Number(v)));
+        if ((min === null && max === null) || (min !== null && max !== null && min > max)) return null;
+        return [min, max];
+    };
+    const turn = TURNS.has(joint.type) ? range(joint.limits?.turn) : null;
+    const slide = SLIDES.has(joint.type) ? range(joint.limits?.slide) : null;
+    return turn || slide ? { turn, slide } : null;
+}
 
 const JOINT_WEIGHT = 100;
 const DRAG_WEIGHT = 1;
@@ -137,8 +157,13 @@ const LARGEST_TURN = 2.5;
 // The solver for one assembly.
 //   parts:     how many parts there are (numbered from 0)
 //   fixed:     the parts that never move
-//   joints:    [{ a, b, type, frame }], a and b a part's number or null for
-//              the fixed world, frame where the joint was as drawn
+//   joints:    [{ a, b, type, frame, limits }], a and b a part's number or
+//              null for the fixed world, frame where the joint was as drawn.
+//              limits, optional: { turn: [min, max], slide: [min, max] },
+//              how far the second part may turn (radians, right-handed about
+//              the frame's z) and slide (along z, in the design's units)
+//              against the first from where they were drawn; null for no
+//              limit that way
 //   relations: [{ kind, first, second, ratio, length }], first and second
 //              joints' numbers. kind 'gear': the second joint turns `ratio`
 //              times the first; 'linear': slides `ratio` times; 'rack': the
@@ -150,7 +175,7 @@ const LARGEST_TURN = 2.5;
 //   size:      how big the assembly is, so lengths and turns weigh alike
 export function createSolver({ parts, fixed = [], joints = [], relations = [], centres = [], size = 1 }) {
     const still = new Set(fixed);
-    const used = joints.map((joint, index) => ({ ...joint, index }))
+    const used = joints.map((joint, index) => ({ ...joint, index, limits: limitsOf(joint) }))
         .filter((joint) => jointErrors(joint.type, IDENTITY, 1).length && joint.a !== joint.b);
     const byIndex = new Map(used.map((joint) => [joint.index, joint]));
     // A relation needs both its joints, of kinds that can do what it asks.
@@ -178,11 +203,15 @@ export function createSolver({ parts, fixed = [], joints = [], relations = [], c
         if (!gain || !can(first, a) || !can(second, b)) return null;
         return { first, second, a, b, gain };
     }).filter(Boolean);
+    // The joints whose turns are counted past half a turn: geared ones, and
+    // those with limits on their turn (a limit can be more than a turn).
     const geared = new Set();
     for (const tie of ties) {
         if (tie.a === 'turn') geared.add(tie.first.index);
         if (tie.b === 'turn') geared.add(tie.second.index);
     }
+    const limited = used.filter((joint) => joint.limits);
+    for (const joint of limited) if (joint.limits.turn) geared.add(joint.index);
 
     // Where each part turns about in a step: the middle of its joints (a
     // gear's on its axle), else its own middle. Turning about a point far
@@ -236,11 +265,26 @@ export function createSolver({ parts, fixed = [], joints = [], relations = [], c
         return how === 'turn' ? turned(joint, m) : slideAlong(m) / size;
     };
     const tieError = (tie, poses) => amount(tie.second, tie.b, poses) - tie.gain * amount(tie.first, tie.a, poses);
+    // How far a joint is past its limits, as a turn and a slide; none when
+    // it has no limits.
+    const limitErrors = (joint, m) => {
+        if (!joint.limits) return [];
+        const { turn, slide } = joint.limits;
+        const out = [];
+        if (turn) out.push(past(turned(joint, m), turn));
+        if (slide) out.push(past(slideAlong(m), slide) / size);
+        return out;
+    };
+    // A joint's errors with its limits', zero when it holds within them.
+    const errorsOf = (joint, poses) => {
+        const m = relativeOf(poses, joint);
+        return [...jointErrors(joint.type, m, size), ...limitErrors(joint, m)];
+    };
 
     // How far the joints and relations are from holding, largest error.
     function worst(poses) {
         let out = 0;
-        for (const joint of used) for (const e of jointErrors(joint.type, relativeOf(poses, joint), size)) out = Math.max(out, Math.abs(e));
+        for (const joint of used) for (const e of errorsOf(joint, poses)) out = Math.max(out, Math.abs(e));
         for (const tie of ties) out = Math.max(out, Math.abs(tieError(tie, poses)));
         return out;
     }
@@ -262,7 +306,7 @@ export function createSolver({ parts, fixed = [], joints = [], relations = [], c
         const blocks = [];
         for (const joint of used) {
             const on = [joint.a, joint.b].filter(touches);
-            if (on.length) blocks.push({ on, rows: (set) => jointErrors(joint.type, relativeOf(set, joint), size).map((e) => e * JOINT_WEIGHT) });
+            if (on.length) blocks.push({ on, rows: (set) => errorsOf(joint, set).map((e) => e * JOINT_WEIGHT) });
         }
         for (const tie of ties) {
             const on = [...new Set([tie.first.a, tie.first.b, tie.second.a, tie.second.b].filter(touches))];
@@ -361,7 +405,6 @@ export function createSolver({ parts, fixed = [], joints = [], relations = [], c
         for (const tie of ties) out = Math.max(out, Math.abs(tieError(tie, poses)));
         return out;
     }
-
     // The largest turn any geared joint makes between two sets of poses.
     function largestTurn(from, to) {
         let out = 0;
@@ -405,7 +448,7 @@ export function createSolver({ parts, fixed = [], joints = [], relations = [], c
             // could be read the wrong way round, or the solve settled short
             // with a relation not holding (it can't wind a gear past half a
             // turn in one go). Smaller steps, then.
-            const bad = ties.length && (largestTurn(current, next) > LARGEST_TURN || tiesWorst(next) > 1e-4);
+            const bad = (ties.length || limited.length) && (largestTurn(current, next) > LARGEST_TURN || tiesWorst(next) > 1e-4);
             if (bad && piece > 1 / 1024 && solves <= 120) {
                 piece /= 2;
                 continue;

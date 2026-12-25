@@ -1,9 +1,9 @@
 // The Assembly workbench's joints.
 
-import { IDENTITY, multiply } from './matrices.js';
+import { IDENTITY, invert, multiply } from './matrices.js';
 import { isContainer } from './shapes.js';
 import { MM } from './units.js';
-import { childOf, childrenOf, enumeration, flag, placementMatrix } from './xml.js';
+import { childOf, childrenOf, enumeration, flag, number, placementMatrix } from './xml.js';
 
 // FreeCAD's Assembly workbench (1.0 on) keeps its joints as Python features
 // (JointObject.py's Joint): JointType names the kind, and each side has a
@@ -17,6 +17,36 @@ import { childOf, childrenOf, enumeration, flag, placementMatrix } from './xml.j
 const JOINT_TYPES = ['Fixed', 'Revolute', 'Cylindrical', 'Slider', 'Ball', 'Distance', 'Parallel', 'Perpendicular', 'Angle', 'RackPinion', 'Screw', 'Gears', 'Belt'];
 const JOINT_KINDS = { Fixed: 'fastened', Revolute: 'revolute', Cylindrical: 'cylindrical', Slider: 'slider', Ball: 'ball' };
 const ELEMENT = /^(Face|Edge|Vertex)\d+$|^$/;
+
+// A joint's limits (FreeCAD 1.0 on): EnableAngleMin and AngleMin (degrees)
+// and the rest, on how far the second coordinate system has turned about the
+// first's z axis and slid along it. FreeCAD measures them from where the two
+// coordinate systems coincide; unc measures from where the parts are drawn,
+// so the value as drawn is taken off. Revolute and cylindrical joints have
+// angle limits, slider and cylindrical ones length limits.
+function limitsOf(object, type, drawn) {
+    const range = (kind, now, scale) => {
+        const end = (side) => {
+            const on = object.properties.get(`Enable${kind}${side}`);
+            const value = number(object.properties.get(`${kind}${side}`));
+            return on && flag(on) && Number.isFinite(value) ? value * scale : null;
+        };
+        let [min, max] = [end('Min'), end('Max')];
+        if (min === null && max === null) return null;
+        // FreeCAD swaps ends given the wrong way round.
+        if (min !== null && max !== null && min > max) [min, max] = [max, min];
+        // A turn as drawn is read within half a turn; a range beyond that
+        // (0 to 270 degrees, say) holds it a whole turn on.
+        if (kind === 'Angle') {
+            if (min !== null && now < min - 1e-9) now += 2 * Math.PI * Math.ceil((min - now) / (2 * Math.PI) - 1e-9);
+            if (max !== null && now > max + 1e-9 && (min === null || now - 2 * Math.PI >= min - 1e-9)) now -= 2 * Math.PI * Math.ceil((now - max) / (2 * Math.PI) - 1e-9);
+        }
+        return [min === null ? null : min - now, max === null ? null : max - now];
+    };
+    const turn = type === 'revolute' || type === 'cylindrical' ? range('Angle', Math.atan2(drawn[4] - drawn[1], drawn[0] + drawn[5]), Math.PI / 180) : null;
+    const slide = type === 'slider' || type === 'cylindrical' ? range('Length', drawn[11] * MM, MM) : null;
+    return turn || slide ? { turn, slide } : null;
+}
 
 export function readJoints(objects, order, { components, componentFor, partOf, partMatrix, placementOf, toCm }) {
     const joints = [];
@@ -94,8 +124,12 @@ export function readJoints(objects, order, { components, componentFor, partOf, p
         const a = indexOf(one.moving);
         const b = indexOf(two.moving);
         if (a === null && b === null) continue;
-        const frame = toCm(multiply(one.matrix, placementMatrix(object.properties.get('Placement1')) || IDENTITY));
+        const first = multiply(one.matrix, placementMatrix(object.properties.get('Placement1')) || IDENTITY);
+        const frame = toCm(first);
         const kind2 = JOINT_KINDS[typeName] || 'other';
+        // The second coordinate system seen from the first, as drawn (mm).
+        const drawn = multiply(invert(first), multiply(two.matrix, placementMatrix(object.properties.get('Placement2')) || IDENTITY));
+        const limits = limitsOf(object, kind2, drawn);
         joints.push({
             name: object.label,
             type: kind2,
@@ -105,6 +139,7 @@ export function readJoints(objects, order, { components, componentFor, partOf, p
             // The frame's axes, as columns of its rotation (toCm scales them).
             x: [frame[0] / MM, frame[4] / MM, frame[8] / MM],
             z: [frame[2] / MM, frame[6] / MM, frame[10] / MM],
+            ...(limits ? { limits } : {}),
         });
     }
     return { joints, grounded };

@@ -172,6 +172,8 @@ poses = mechanism.drag(poses, cluster.index, { local, point, turn: null });
 
 A pose is a matrix from where a cluster was drawn to where it is now; they start as identities, one for each of `mechanism.clusters`. `drag` takes the point that was grabbed (`local`, in drawn coordinates) and where it should go, and gives new poses that keep every joint together. `solves(cluster)` is false when so many parts move that this would be too slow for a pointer.
 
+A joint may have `limits`: `{ turn, slide }`, each `[min, max]` (radians, or centimetres along the joint's z axis) of how far `b` may move against `a` from where they are drawn, with `null` for no limit that way. `drag` stops where a limit is reached, and `motion(cluster).limits` gives them. A cluster moved some other way, when `solves` is false, is brought back within them by premultiplying it, and what moves with it, by `limit(poses, cluster.index)`, which is null when it is already within them.
+
 ### Measuring
 
 `design.properties(bodies)` gives the volume, area, mass and size of some bodies together. `closed` is false when one has holes, so its volume means nothing, and `exact` is true when the numbers are the CAD program's own.

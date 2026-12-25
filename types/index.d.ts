@@ -202,7 +202,11 @@ export interface Joint {
     origin: Vector;
     z: Vector;
     x: Vector;
+    /** How far b may turn (radians, about z) and slide (centimetres, along z) against a, from where they are drawn. */
+    limits?: JointLimits | null;
 }
+/** Each [min, max]; null for no limit that way, or no such motion. */
+export interface JointLimits { turn: [number | null, number | null] | null; slide: [number | null, number | null] | null }
 
 // ---------- moving an assembly ----------
 
@@ -218,6 +222,8 @@ export interface Mechanism {
     solves(cluster: Cluster): boolean;
     motion(cluster: Cluster, options?: { solved?: boolean }): Motion | null;
     drag(poses: number[][], index: number, goal: { local: Vector; point: Vector; turn: number[] | null }): number[][];
+    /** The move that brings a cluster moved without `drag` back within its joint's limits, or null. */
+    limit(poses: number[][], index: number): number[] | null;
     reset(): void;
 }
 
