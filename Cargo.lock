@@ -10,25 +10,25 @@ checksum = "69e4ce4a039f42bf25920b95667e4d789e98749ab11bbb8d2c2936f788421bb5"
 
 [[package]]
 name = "unc-fusion"
-version = "0.1.17"
+version = "0.1.18"
 dependencies = [
  "unc-geometry",
 ]
 
 [[package]]
 name = "unc-geometry"
-version = "0.1.17"
+version = "0.1.18"
 
 [[package]]
 name = "unc-parasolid"
-version = "0.1.17"
+version = "0.1.18"
 dependencies = [
  "unc-geometry",
 ]
 
 [[package]]
 name = "unc-wasm"
-version = "0.1.17"
+version = "0.1.18"
 dependencies = [
  "ruzstd",
  "unc-fusion",
