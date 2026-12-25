@@ -86,10 +86,10 @@ In Node there is no such worker, so pass a `mesher`: [test/occt.js](../test/occt
 ### Remembering models
 
 ```js
-createUnc({ remember: true })          // or { limit: 200 * 2 ** 20 }
+createUnc({ remember: true })          // or { limit: 200 * 2 ** 20, slow: 0 }
 ```
 
-What OpenCascade took more than a second or two to mesh is then kept on the device's disk, in IndexedDB, so the same STEP, IGES, BREP or FreeCAD shapes open again without it. It is looked for by the file's contents and unc's version, so neither a changed file nor a newer unc gets an old model, and it comes back exactly as it was. At most 500 MB is kept unless you give a `limit`: past that, what was used longest ago goes first, and one model may take up half. What an older version kept is deleted. Where the browser has no storage to give, as in a private window or on a page without HTTPS, files open as they would without this.
+What took more than a second or two to mesh is then kept on the device's disk, in IndexedDB, so the same STEP, IGES, BREP or FreeCAD shapes, or the exact shapes of a Fusion design (its hidden bodies, and those of a design with no display meshes), open again without meshing. `slow`, in milliseconds, is how long meshing has to take to be kept: 0 keeps everything, for a page that opens a file ahead of time so that it opens at once later. It is looked for by the file's contents and unc's version, so neither a changed file nor a newer unc gets an old model, and it comes back exactly as it was. At most 500 MB is kept unless you give a `limit`: past that, what was used longest ago goes first, and one model may take up half. What an older version kept is deleted. Where the browser has no storage to give, as in a private window or on a page without HTTPS, files open as they would without this.
 
 It is off unless you ask, since it leaves people's models on their computer, where others who use the same browser could find them.
 

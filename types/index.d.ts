@@ -45,8 +45,8 @@ export interface UncOptions {
     plugins?: Format[];
     occtBase?: string;
     mesher?(): Mesher;
-    /** Keeps what was slow to mesh on the device's disk, for the next time. `limit` is in bytes, 500 MB unless given. */
-    remember?: boolean | { limit?: number };
+    /** Keeps what was slow to mesh on the device's disk, for the next time. `limit` is in bytes, 500 MB unless given; `slow` is how many milliseconds meshing has to take to be kept, 1500 unless given. */
+    remember?: boolean | { limit?: number; slow?: number };
 }
 export function createUnc(options?: UncOptions): Unc;
 export function ready(): Promise<void>;
@@ -300,6 +300,8 @@ export interface Context {
     mesher(): Mesher;
     /** What `make` gives for these bytes: a mesher's answer, from the disk where the page keeps them. */
     remember(bytes: Uint8Array, what: string, make: () => Promise<any>): Promise<any>;
+    /** Whether `remember` keeps anything, for a format that does extra work only to share what it would keep. */
+    remembers: boolean;
 }
 export interface Format {
     id: string;

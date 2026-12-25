@@ -34,11 +34,31 @@ export async function meshBrep(bytes) {
     return readBrepBodies(bytes);
 }
 
+// A quick name for some bytes, to find files that may be the same within one
+// design. Files that share it are compared byte by byte before they count as
+// the same.
+function hashOf(bytes) {
+    let a = 0x811c9dc5;
+    let b = 0x9e3779b9;
+    for (let k = 0; k < bytes.length; k++) {
+        a = Math.imul(a ^ bytes[k], 0x01000193);
+        b = Math.imul(b + bytes[k], 0x85ebca6b) ^ (b >>> 13);
+    }
+    return `${a >>> 0}.${b >>> 0}`;
+}
+
+const same = (a, b) => a.length === b.length && a.every((byte, k) => byte === b[k]);
+
 // Meshes many B-rep files, each in one of a few workers, and those with the same
 // bodies in them once: a design made of others' parts can have hundreds of one
 // screw, each in a file of its own. The arrays of such bodies are the same ones,
 // so they aren't to be changed. `stop` ends the workers.
-export function brepMesher() {
+//
+// `remember(bytes, what, make)`, when given, is unc's store of slow meshes
+// (ctx.remember): a file meshed before comes back from it without a worker. It
+// keeps a list of objects, so a body that couldn't be meshed is kept as
+// { none: true }.
+export function brepMesher(remember = null) {
     const known = new Map();
     const idle = [];
     const all = new Set();
@@ -74,24 +94,46 @@ export function brepMesher() {
         await ready();
         return lookAtBrep(bytes);
     }
+    // Meshes a file, or gives the bodies of one with the same bodies in it.
+    async function meshNow(bytes) {
+        const { alike, numbers, mesh, done } = await look(bytes);
+        let bodies = alike && known.get(alike);
+        if (bodies) done();
+        else {
+            bodies = (async () => { try { return await mesh(); } finally { done(); } })();
+            if (alike) known.set(alike, bodies);
+        }
+        return (await bodies).map((body, k) => {
+            if (!body || !numbers) return body;
+            const { key, ...rest } = body;
+            return Number.isFinite(numbers[k]) ? { ...rest, key: numbers[k] } : rest;
+        });
+    }
+    // What came back from `remember` for each file's contents, so that a
+    // file met many times is read from it once and its copies share arrays,
+    // as they do when meshed.
+    const recalled = new Map();
+    function recall(bytes) {
+        const id = `${bytes.length} ${hashOf(bytes)}`;
+        const met = recalled.get(id) || [];
+        recalled.set(id, met);
+        let found = met.find((one) => same(one.bytes, bytes));
+        if (!found) {
+            found = {
+                bytes,
+                bodies: remember(bytes, 'fusion-brep', async () => Object.assign(
+                    (await meshNow(bytes)).map((body) => body || { none: true }), { root: null, missing: [] },
+                )).then((made) => Array.from(made, (body) => (body.none ? null : body))),
+            };
+            met.push(found);
+        }
+        return found.bodies;
+    }
     return {
         // The first body made with each array of triangles, for the rest to be
         // copies of.
         firsts: new WeakMap(),
-        async mesh(bytes) {
-            const { alike, numbers, mesh, done } = await look(bytes);
-            let bodies = alike && known.get(alike);
-            if (bodies) done();
-            else {
-                bodies = (async () => { try { return await mesh(); } finally { done(); } })();
-                if (alike) known.set(alike, bodies);
-            }
-            return (await bodies).map((body, k) => {
-                if (!body || !numbers) return body;
-                const { key, ...rest } = body;
-                return Number.isFinite(numbers[k]) ? { ...rest, key: numbers[k] } : rest;
-            });
-        },
+        mesh: (bytes) => (remember ? recall(bytes) : meshNow(bytes)),
         stop() {
             all.forEach(end);
             idle.length = 0;
