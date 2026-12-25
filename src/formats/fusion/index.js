@@ -24,8 +24,8 @@ const utf8 = new TextDecoder();
 
 // The design in a .f3d or .f3z file. An .f3z holds the design (named by its
 // manifest) beside any designs it references, which are listed, not drawn.
-export async function readFusionFile(buffer, options) {
-    const mesher = brepMesher();
+export async function readFusionFile(buffer, options = {}) {
+    const mesher = brepMesher(options.remember);
     try {
         return await readWith(mesher, buffer, options);
     } finally {
@@ -84,8 +84,8 @@ export const fusion = {
         '.f3d': { label: 'Fusion', tier: 'native' },
         '.f3z': { label: 'Fusion', tier: 'native' },
     },
-    async open({ buffer }, { progress, signal } = {}) {
-        const design = withHistory(await readFusionFile(buffer, { progress, signal }));
+    async open({ buffer }, { progress, signal, remember, remembers } = {}) {
+        const design = withHistory(await readFusionFile(buffer, { progress, signal, remember: remembers ? remember : null }));
         later((left) => getReady(design, left), signal);
         return design;
     },

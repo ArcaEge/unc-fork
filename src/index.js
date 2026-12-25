@@ -67,6 +67,9 @@ export function createUnc({ plugins = [], occtBase = OCCT, mesher = () => occtMe
             // What `make` gives for these bytes (meshes, as a mesher gives
             // them), from an earlier time if that was kept.
             remember: (bytes, what, make) => (saved ? saved(bytes, `${what} ${occtBase}`, make) : make()),
+            // Whether `remember` keeps anything, for a format that does
+            // extra work only to share what it would keep.
+            remembers: Boolean(saved),
             // Starts OpenCascade: { mesh(bytes, kind), stop() }. It stops by
             // itself when the opening is called off.
             mesher() {
