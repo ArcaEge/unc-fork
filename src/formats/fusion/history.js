@@ -1,11 +1,11 @@
 // The bodies as they were at each step of the timeline.
 
 import { giveExact } from '../../core/exact.js';
+import { place, rotate } from '../../core/matrices.js';
 import { kernelShape } from '../../export/kernel-shape.js';
 import { findUtf16 } from './bytes.js';
 import { centreOfMass, nameOf, surfaceArea } from './names.js';
 import { guidsIn } from './undrawn.js';
-import { place, rotate } from './scene.js';
 
 // The biggest B-rep this reads its history from, unpacked.
 const HISTORY_LIMIT = 96 * 1048576;

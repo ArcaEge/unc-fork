@@ -1,13 +1,13 @@
 // Shapes OpenCascade meshed, as a design's components.
 
 import { design } from '../../core/bodies.js';
+import { guessUpAxis, nothing } from '../../core/up.js';
 import { bodyFrom } from '../../kernels/shared.js';
 import { FINENESS } from '../../occt/mesher.js';
 import { igesDetails, stepDetails, stepText } from './details.js';
 import { asWritten } from './numbers.js';
 import { meshInPieces } from './pieces.js';
 import { turns } from './turns.js';
-import { nothing, stepUpAxis } from './up.js';
 
 const TO_CM = [0.1, 0, 0, 0, 0, 0.1, 0, 0, 0, 0, 0.1, 0];
 
@@ -119,7 +119,7 @@ function earlyBodies(give, bodyOf, programs) {
             some.push(bodyOf(m));
         }
         if (!some.length) return;
-        give(some, { upAxis: stepUpAxis(programs, some, so) });
+        give(some, { upAxis: guessUpAxis(programs, some, so) });
     };
 }
 
@@ -139,7 +139,7 @@ async function designOf(all, { format, details, bodyOf, tell, signal }) {
     }
     const result = { ...design(bodies), components: assemblyOf(all.root, all, meshes, bodies) };
     result.hiddenBodies = result.components.flatMap((component) => component.hidden);
-    if (format === 'step') result.upAxis = stepUpAxis(programsIn(details), bodies);
+    if (format === 'step') result.upAxis = guessUpAxis(programsIn(details), bodies);
     return { ...result, details };
 }
 

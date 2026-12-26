@@ -1,7 +1,8 @@
 // The fields Parasolid's base schema 13006 transmits for each node type, as
 // the published schema file lists them (a type marked * ends in a field of
-// variable length). Transmits written by later versions describe how their
-// own layout differs from this one, so this is all a reader needs.
+// variable length). A transmit usually says how its own layout differs from
+// this one, and then this is all a reader needs. One that doesn't is laid out as
+// the schema it names has it, which schemaText works out for each version.
 //
 // Each entry is the type's name and its fields, as name:type, with [n] for a
 // fixed array and [] for the variable one. Types: u byte, c char, l logical,
@@ -152,3 +153,79 @@ export const BASE_SCHEMA = {
     183: 'HVEC_ORDERING* order:d[]',
     184: 'HELIX_CU_FORM axis_pt:v axis_dir:v point:v hand:c turns:i pitch:f tol:f',
 };
+
+// The oldest version whose layout is known here (Parasolid 7).
+export const OLDEST = 7000;
+
+// How the layout of other versions differs, for what a file can hold. Each
+// change is [the first version it is in, type, what]: a type as a whole (`is`),
+// fields to add before or after another or else last, one to drop, or one to put
+// in place of that of the same name.
+const LATER = [
+    [14000, 70, { is: 'LIST node_id:d list_type:u notransmit:l owner:p next:p previous:p list_length:d block_length:d finger_index:d finger_block:p list_block:p' }],
+    [19000, 12, { add: 'index_map_offset:d index_map:p node_id_index_map:p schema_embedding_map:p' }],
+    [19000, 74, { add: 'index_map_offset:d', after: 'n_entries' }],
+    [19000, 176, { is: 'PART_XMT_BLOCK* n_entries:d index_map_offset:d index_map:p schema_embedding_map:p mesh_offset_data:p entries:p[]' }],
+    [25000, 12, { add: 'child:p lowest_node_id:d' }],
+    [25000, 19, { add: 'owner:p' }],
+    [26100, 12, { add: 'boundary_mesh:p', after: 'vertex' }],
+    [28100, 12, { drop: 'boundary_mesh' }],
+    [28100, 12, { add: 'mesh:p polyline:p', after: 'point' }],
+    [28100, 12, { add: 'boundary_mesh:p boundary_polyline:p', after: 'boundary_point' }],
+    [28100, 10, { add: 'mesh:p polyline:p', after: 'point' }],
+    [28100, 41, { is: 'LIMIT* type:c term_use:c hvec:h[]' }],
+    [30000, 38, { add: 'intersection_data:p' }],
+    [30000, 204, { is: 'INTERSECTION_DATA* uv_type:u values:f[]' }],
+    [30100, 12, { add: 'mesh_offset_data:p' }],
+    [30100, 10, { add: 'mesh_offset_data:p' }],
+    [33100, 12, { add: 'lattice:p', before: 'surface' }],
+    [33100, 10, { add: 'lattice:p', before: 'surface' }],
+    [33100, 100, { add: 'precision:p' }],
+    [34000, 12, { add: 'boundary_lattice:p', before: 'boundary_surface' }],
+    [34000, 19, { add: 'frame:p', after: 'shell' }],
+    [34000, 80, { put: 'legal_owners:l[16]' }],
+    [37100, 80, { put: 'legal_owners:l[17]' }],
+];
+// And [the first version that has it, type, the field] for those the base
+// has and earlier ones don't.
+const EARLIER = [
+    [9000, 12, 'owner'],
+    [9008, 70, 'notransmit'],
+    [10000, 12, 'nom_geom_state'],
+    [11000, 17, 'attributes_features'],
+    [12000, 135, 'analytic_form'],
+    [12100, 80, 'field_names'],
+];
+
+const nameOf = (field) => field.slice(0, field.indexOf(':'));
+
+function changed(text, { is, add, drop, put, before, after }) {
+    if (is) return is;
+    const [name, ...fields] = text.split(' ');
+    const at = (key) => {
+        const k = fields.findIndex((field) => nameOf(field) === key);
+        if (k < 0) throw new Error(`${name} has no ${key}`);
+        return k;
+    };
+    if (drop) fields.splice(at(drop), 1);
+    if (put) fields[at(nameOf(put))] = put;
+    if (add) fields.splice(before ? at(before) : after ? at(after) + 1 : fields.length, 0, ...add.split(' '));
+    return [name, ...fields].join(' ');
+}
+
+const texts = new Map();
+
+// A version's layout as the WebAssembly module takes it: a type a line, its
+// number first. The base schema's without one.
+export function schemaText(version = null) {
+    if (texts.has(version)) return texts.get(version);
+    const types = { ...BASE_SCHEMA };
+    if (version !== null) {
+        for (const [from, type, what] of LATER) if (version >= from) types[type] = changed(types[type], what);
+        for (const [from, type, drop] of EARLIER) if (version < from) types[type] = changed(types[type], { drop });
+        if (version < 11000) types[80] = changed(types[80], { put: 'legal_owners:l[13]' });
+    }
+    const text = Object.entries(types).map(([number, fields]) => `${number} ${fields}`).join('\n');
+    texts.set(version, text);
+    return text;
+}

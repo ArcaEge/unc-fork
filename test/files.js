@@ -204,3 +204,131 @@ export function stepWriter() {
     const done = (padding = 0) => text(`ISO-10303-21;\nHEADER;\nFILE_DESCRIPTION((''),'2;1');\nFILE_NAME('made up','2020-01-01T00:00:00',(''),(''),'','','');\nFILE_SCHEMA(('AUTOMOTIVE_DESIGN { 1 0 10303 214 1 1 1 1 }'));\nENDSEC;\nDATA;\n/*${' '.repeat(padding)}*/\n${lines.join('\n')}\nENDSEC;\nEND-ISO-10303-21;\n`);
     return { add, place, prism, box, solid, product, use, colour, context, done };
 }
+
+// ---------- Parasolid ----------
+
+// A box as a Parasolid file, in metres, as `form` has it: 'text', 'big' or
+// 'little' (binary, by which end of a number comes first). `schema` is the text
+// of the schema its nodes are laid out by (what schemaText gives) and `version`
+// that schema's; without one the nodes say themselves how they differ from the
+// base schema. `places`, if given, are where an assembly has the box: a turn
+// (nine numbers, row by row), a move and what it is `called` there.
+export function parasolidBox(size, { form = 'text', schema, version = null, colour = null, name = null, places = null, user = 0 } = {}) {
+    const types = new Map(schema.split('\n').map((line) => {
+        const [number, type, ...fields] = line.split(' ');
+        return [type.replace('*', ''), { number: Number(number), variable: type.endsWith('*'), fields: fields.filter(Boolean).map((field) => /^(\w+):(\w)(?:\[(\d*)\])?$/.exec(field).slice(1)) }];
+    }));
+    const nodes = [];
+    const node = (type, fields = {}) => nodes.push({ type, fields });
+
+    // The first node is what the file is of.
+    const assembly = places && node('ASSEMBLY');
+    const body = node('BODY', { body_type: 1 });
+    const region = node('REGION', { body, type: 'S' });
+    const shell = node('SHELL', { region, body });
+    const c = corners(size);
+    const vertices = c.map((pvec) => node('VERTEX', { point: node('POINT', { pvec }) }));
+    const edges = new Map();
+    const sides = [[0, 3, 2, 1], [4, 5, 6, 7], [0, 1, 5, 4], [1, 2, 6, 5], [2, 3, 7, 6], [3, 0, 4, 7]];
+    const minus = (a, b) => a.map((v, k) => v - b[k]);
+    const unit = (a) => a.map((v) => v / Math.hypot(...a));
+    const faces = sides.map((ring) => {
+        const [a, b] = [minus(c[ring[1]], c[ring[0]]), minus(c[ring[3]], c[ring[0]])];
+        const normal = unit([a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]);
+        const surface = node('PLANE', { sense: '+', pvec: c[ring[0]], normal, x_axis: unit(a) });
+        const face = node('FACE', { shell, surface, sense: '+' });
+        const loop = node('LOOP', { face });
+        nodes[face - 1].fields.loop = loop;
+        const fins = ring.map((from, k) => {
+            const to = ring[(k + 1) % 4];
+            const both = [from, to].sort().join();
+            const again = edges.get(both);
+            const edge = again?.edge ?? node('EDGE', { curve: node('LINE', { sense: '+', pvec: c[from], direction: unit(minus(c[to], c[from])) }) });
+            const fin = node('HALFEDGE', { loop, edge, vertex: vertices[to], sense: again ? '-' : '+' });
+            if (again) {
+                nodes[again.fin - 1].fields.other = fin;
+                nodes[fin - 1].fields.other = again.fin;
+            } else nodes[edge - 1].fields.halfedge = fin;
+            edges.set(both, { edge, fin });
+            return fin;
+        });
+        fins.forEach((fin, k) => { nodes[fin - 1].fields.forward = fins[(k + 1) % 4]; });
+        nodes[loop - 1].fields.halfedge = fins[0];
+        return face;
+    });
+    const attribute = (owner, title, values) => {
+        const definition = node('ATTRIB_DEF', { identifier: node('ATT_DEF_ID', { string: title }) });
+        node('ATTRIBUTE', { owner, definition, fields: [node(...values)] });
+    };
+    if (colour) attribute(faces[1], 'SDL/TYSA_COLOUR', ['REAL_VALUES', { values: colour }]);
+    if (name) attribute(body, 'SDL/TYSA_NAME', ['CHAR_VALUES', { values: name }]);
+    for (const { turn = [1, 0, 0, 0, 1, 0, 0, 0, 1], move, called } of places || []) {
+        const instance = node('INSTANCE', { assembly, part: body, transform: node('TRANSFORM', { rotation_matrix: turn, translation_vector: move, scale: 1 }) });
+        if (called) attribute(instance, 'SDL/TYSA_NAME', ['CHAR_VALUES', { values: called }]);
+    }
+
+    // What writes each kind of value.
+    const out = [];
+    const written = form === 'text';
+    const number = (bytes, set) => (value) => {
+        if (written) { out.push(text(value === null ? '?' : `${value} `)); return; }
+        const view = new DataView(new ArrayBuffer(bytes));
+        view[set](0, value ?? (set === 'setFloat64' ? -31415800000000 : 0), form === 'little');
+        out.push(new Uint8Array(view.buffer));
+    };
+    const [small, short, whole, real] = [number(1, 'setUint8'), number(2, 'setInt16'), number(4, 'setInt32'), number(8, 'setFloat64')];
+    const index = written ? short : (value) => (value < 32767 ? short(value + 1) : (short(-(value % 32767) - 1), short(Math.floor(value / 32767))));
+    const string = (count, value) => { count(value.length); out.push(text(value)); };
+    const one = (kind, value) => {
+        if (kind === 'p') index(value || 0);
+        else if (kind === 'c') out.push(text(value || '+'));
+        else if (kind === 'l') out.push(written ? text(value ? 'T' : 'F') : Uint8Array.of(value ? 1 : 0));
+        else if (kind === 'v' && !value) for (let k = 0; k < (written ? 1 : 3); k++) real(null);
+        else if (kind === 'v') value.forEach(real);
+        else ({ u: small, n: short, d: whole, f: real }[kind])(value ?? (kind === 'f' ? null : 0));
+    };
+
+    out.push(text({ text: 'T', big: 'PS', little: 'B' }[form]));
+    string(whole, ': TRANSMIT FILE made up for a test');
+    string(whole, version === null ? 'SCH_1300000_13006_13006' : `SCH_${version * 100}_${version}`);
+    if (version === null) short(200);
+    whole(user);
+    const seen = new Set();
+    nodes.forEach(({ type, fields: values }, k) => {
+        const { number: kind, variable, fields } = types.get(type);
+        const list = variable ? values[fields.at(-1)[0]] || [] : null;
+        short(kind);
+        if (version === null && !seen.has(type)) {
+            if (type === 'REGION') {
+                // As if a newer version had put a field in, and another last.
+                small(fields.length + 2);
+                out.push(text('CI'));
+                string(small, 'brand_new');
+                [short, index].forEach((write) => write(0));
+                string(small, 'd');
+                out.push(text(`${'C'.repeat(fields.length - 1)}A`));
+                string(small, 'newer');
+                short(1012);
+                index(0);
+                out.push(text('Z'));
+            } else small(255);
+        }
+        seen.add(type);
+        if (variable) whole(list.length);
+        index(k + 1);
+        fields.forEach(([field, kind, count], f) => {
+            if (version === null && type === 'REGION' && f === 1) whole(42);
+            const value = values[field];
+            if (count === undefined) one(kind, value);
+            else for (let j = 0; j < (count === '' ? list.length : Number(count)); j++) one(kind, value?.[j]);
+        });
+        if (version === null && type === 'REGION') index(0);
+        for (let j = 0; j < user; j++) whole(7);
+    });
+    short(1);
+    index(0);
+    const transmit = joined(out);
+    // Text is broken into lines of 80.
+    const lines = written ? text(`${new TextDecoder().decode(transmit).replace(/.{80}/g, '$&\n')}\n`) : transmit;
+    return joined([text(`**PART1;\nAPPL=A made-up program;\nDATE=2026-01-02;\nSITE=unknown;\n**PART2;\n**END_OF_HEADER${'*'.repeat(65)}\n`), lines]);
+}

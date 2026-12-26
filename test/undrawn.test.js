@@ -4,7 +4,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readComponents, readShapes } from '../src/formats/fusion/components.js';
-import { copyBody, moveBody } from '../src/formats/fusion/copies.js';
+import { copyBody, moveBody } from '../src/core/copies.js';
 import { placeComponent } from '../src/formats/fusion/scene.js';
 import { brepMesher } from '../src/formats/fusion/exact.js';
 import { occurrencesIn, ownFile, readInside, readLinks, readOff } from '../src/formats/fusion/undrawn.js';

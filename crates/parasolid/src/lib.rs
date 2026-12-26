@@ -1,14 +1,15 @@
-//! SolidWorks parts: Parasolid's neutral binary transmits and the history
-//! SolidWorks keeps beside them, and each state's bodies meshed from their
-//! exact shapes.
+//! Parasolid files (.x_t, .x_b) and SolidWorks parts, which hold Parasolid's
+//! transmits and the history SolidWorks keeps beside them: each state's
+//! bodies, meshed from their exact shapes.
 //!
 //! A transmit is a header and then nodes, each a type, its index and its
-//! fields. The first node of each type also says how its fields differ from
-//! Parasolid's base schema (src/formats/solidworks/schema.js, handed over
-//! as the module starts reading). Values are big-endian. The "deltas" transmit is a chain
-//! of marks, newest first, each with the changes that take the partition
-//! from that mark back to the one before; replaying the chain gives every
-//! stored state.
+//! fields. The first node of each type usually also says how its fields differ
+//! from Parasolid's base schema (src/kernels/parasolid-schema.js, handed over
+//! as the module starts reading). Values are text, or binary with the big or
+//! the little end first; SolidWorks' are always binary with the big end first.
+//! The "deltas" transmit is a chain of marks, newest first, each with the
+//! changes that take the partition from that mark back to the one before;
+//! replaying the chain gives every stored state.
 //!
 //! Parasolid works in metres. Edges run from their backward vertex to their
 //! forward vertex, along their curve when the curve's sense is positive. A
@@ -23,11 +24,12 @@ use unc_geometry::faces::Face;
 use unc_geometry::mesh::{Shape, Surface};
 use unc_geometry::part::{self, Edge, PartFace, SurfaceDesc};
 use unc_geometry::{jmax, jmin, V3};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::f64::consts::PI;
 use std::rc::Rc;
 
 mod blend;
+pub mod file;
 mod level;
 pub mod shape;
 
@@ -189,16 +191,37 @@ pub fn schema(text: &str, names: &mut Names) -> Schema {
     Schema { types }
 }
 
+/// How a transmit writes its values: big-endian ("neutral") or little-endian
+/// ("bare") binary, or text.
+#[derive(Clone, Copy, PartialEq)]
+enum Form {
+    Big,
+    Little,
+    Text,
+}
+
+/// What Parasolid writes for a real number that isn't set; text has a "?".
+const NULL_REAL: f64 = -31415800000000.0;
+
 struct Reader<'a> {
     bytes: &'a [u8],
     at: usize,
     layouts: HashMap<i64, Layout>,
     tagged: bool,
+    form: Form,
+    /// Whether each type's first node says how its fields differ from the
+    /// schema given. If not, they are as that schema has them.
+    embedded: bool,
+    /// How many whole numbers of the program's own follow each node.
+    user: i64,
 }
 
 impl<'a> Reader<'a> {
+    fn new(bytes: &'a [u8]) -> Reader<'a> {
+        Reader { bytes, at: 0, layouts: HashMap::new(), tagged: false, form: Form::Big, embedded: true, user: 0 }
+    }
     fn need(&self, n: usize) -> R<()> {
-        if self.at + n > self.bytes.len() {
+        if n > self.bytes.len() - self.at {
             return Err(Thrown("the Parasolid data ends early"));
         }
         Ok(())
@@ -208,23 +231,81 @@ impl<'a> Reader<'a> {
         self.at += 1;
         Ok(self.bytes[self.at - 1])
     }
+    fn take<const N: usize>(&mut self) -> R<[u8; N]> {
+        self.need(N)?;
+        let mut b: [u8; N] = self.bytes[self.at..self.at + N].try_into().unwrap();
+        self.at += N;
+        if self.form == Form::Little {
+            b.reverse();
+        }
+        Ok(b)
+    }
     fn i16(&mut self) -> R<i16> {
-        self.need(2)?;
-        let v = i16::from_be_bytes([self.bytes[self.at], self.bytes[self.at + 1]]);
-        self.at += 2;
-        Ok(v)
+        if self.form == Form::Text {
+            return Ok(self.number()? as i16);
+        }
+        Ok(i16::from_be_bytes(self.take()?))
     }
     fn i32(&mut self) -> R<i32> {
-        self.need(4)?;
-        let v = i32::from_be_bytes(self.bytes[self.at..self.at + 4].try_into().unwrap());
-        self.at += 4;
-        Ok(v)
+        if self.form == Form::Text {
+            return Ok(self.number()? as i32);
+        }
+        Ok(i32::from_be_bytes(self.take()?))
     }
     fn f64(&mut self) -> R<f64> {
-        self.need(8)?;
-        let v = f64::from_be_bytes(self.bytes[self.at..self.at + 8].try_into().unwrap());
-        self.at += 8;
-        Ok(v)
+        if self.form == Form::Text {
+            return self.number();
+        }
+        Ok(f64::from_be_bytes(self.take()?))
+    }
+    /// A number written as text, up to the space after it, or a "?", which
+    /// has none.
+    fn number(&mut self) -> R<f64> {
+        while self.bytes.get(self.at) == Some(&b' ') {
+            self.at += 1;
+        }
+        self.need(1)?;
+        if self.bytes[self.at] == b'?' {
+            self.at += 1;
+            return Ok(NULL_REAL);
+        }
+        // (None is longer than this.)
+        let rest = &self.bytes[self.at..self.bytes.len().min(self.at + 64)];
+        let long = rest.iter().position(|&b| b == b' ').unwrap_or(rest.len());
+        let value = std::str::from_utf8(&rest[..long]).ok().filter(|t| t.bytes().all(|b| b.is_ascii_digit() || b"+-.eE".contains(&b)));
+        let value = value.and_then(|t| t.parse::<f64>().ok()).ok_or(Thrown("the Parasolid data is damaged"))?;
+        self.at = (self.at + long + 1).min(self.bytes.len());
+        Ok(value)
+    }
+    /// A small number: a byte, where it isn't text.
+    fn small(&mut self) -> R<f64> {
+        if self.form == Form::Text {
+            return self.number();
+        }
+        Ok(self.u8()? as f64)
+    }
+    /// Yes or no: 1 or 0.
+    fn logical(&mut self) -> R<f64> {
+        let v = self.u8()?;
+        Ok(if self.form == Form::Text { (v == b'T') as u8 as f64 } else { v as f64 })
+    }
+    /// A string after its length.
+    fn string(&mut self) -> R<Vec<u8>> {
+        let n = self.small()? as i64;
+        self.chars(n)
+    }
+    /// Some reals that make up one value. As text, one that isn't set (a
+    /// vector or an interval) is a single "?".
+    fn reals(&mut self, n: usize) -> R<Vec<f64>> {
+        let first = self.at;
+        let mut out = vec![self.f64()?];
+        if self.form == Form::Text && self.bytes[first..self.at].ends_with(b"?") {
+            return Ok(vec![NULL_REAL; n]);
+        }
+        while out.len() < n {
+            out.push(self.f64()?);
+        }
+        Ok(out)
     }
     fn chars(&mut self, n: i64) -> R<Vec<u8>> {
         if n < 0 {
@@ -237,6 +318,9 @@ impl<'a> Reader<'a> {
     }
     /// A node index: small ones in one short (plus one), big ones in two.
     fn index(&mut self) -> R<f64> {
+        if self.form == Form::Text {
+            return self.number();
+        }
         let mut r = self.i16()? as f64;
         let mut q = 0.0;
         if r < 0.0 {
@@ -246,33 +330,44 @@ impl<'a> Reader<'a> {
         Ok(q * 32767.0 + r - 1.0)
     }
 
+    /// The words a transmit starts with: which form it is in, who wrote it,
+    /// its schema ("SCH_3701212_37102_13006": the program's version, the
+    /// schema's, and the one that its nodes say how they differ from) and how
+    /// many numbers of the program's own each node has.
     fn header(&mut self) -> R<()> {
-        if self.chars(4)? != b"PS\0\0" {
-            return Err(Thrown("it isn't a binary Parasolid transmit"));
-        }
-        self.at = 4;
-        let n = self.i16()? as i64;
+        self.form = match self.bytes {
+            [b'P', b'S', ..] => Form::Big,
+            [b'B', ..] => Form::Little,
+            [b'T', ..] => Form::Text,
+            _ => return Err(Thrown("it isn't a Parasolid file")),
+        };
+        self.at = if self.form == Form::Big { 2 } else { 1 };
+        let n = self.i32()? as i64;
         self.chars(n)?;
         let n = self.i32()? as i64;
         let schema = self.chars(n)?;
-        if !schema.ends_with(b"_13006") {
-            return Err(Thrown("its Parasolid schema isn't one this preview reads"));
+        self.embedded = schema.iter().filter(|&&b| b == b'_').count() > 2;
+        if self.embedded {
+            if !schema.ends_with(b"_13006") {
+                return Err(Thrown("its Parasolid schema isn't one this preview reads"));
+            }
+            self.i16()?;
         }
-        self.i16()?;
-        self.i32()?;
+        self.user = self.i32()? as i64;
+        if !(0..=64).contains(&self.user) {
+            return Err(Thrown("the Parasolid data is damaged"));
+        }
         Ok(())
     }
 
     fn field(&mut self, names: &mut Names) -> R<Field> {
-        let n = self.u8()? as i64;
-        let name = names.id(&self.chars(n)?);
+        let name = names.id(&self.string()?);
         let pointer = self.i16()?;
         let elements = self.index()?;
         let kind = if pointer != 0 {
             b'p'
         } else {
-            let n = self.u8()? as i64;
-            let t = self.chars(n)?;
+            let t = self.string()?;
             if t.len() == 1 { t[0] } else { 0 }
         };
         if elements == 1.0 {
@@ -284,17 +379,18 @@ impl<'a> Reader<'a> {
 
     fn layout(&mut self, kind: i64, schema: &Schema, names: &mut Names) -> R<Layout> {
         let known = schema.types.get(&kind);
-        let first = self.u8()?;
-        if first == 0xff {
+        if !self.embedded {
+            return known.cloned().ok_or(Thrown("a Parasolid node type has no schema"));
+        }
+        let first = self.small()?;
+        if first == 255.0 {
             return known.cloned().ok_or(Thrown("a Parasolid node type has no schema"));
         }
         let Some(known) = known else {
-            let n = self.u8()? as i64;
-            let name = names.id(&self.chars(n)?);
-            let n = self.u8()? as i64;
-            self.chars(n)?;
+            let name = names.id(&self.string()?);
+            self.string()?;
             let mut fields = Vec::new();
-            for _ in 0..first {
+            for _ in 0..first as u32 {
                 fields.push(self.field(names)?);
             }
             let variable = fields.last().is_some_and(|f| f.n == 0.0);
@@ -327,15 +423,16 @@ impl<'a> Reader<'a> {
                 }
                 Val::Num(v)
             }
-            b'u' | b'l' => Val::Num(self.u8()? as f64),
+            b'u' => Val::Num(self.small()?),
+            b'l' => Val::Num(self.logical()?),
             b'c' => Val::Str(vec![self.u8()?]),
             b'n' | b'w' => Val::Num(self.i16()? as f64),
-            b'd' => Val::Num(self.i32()? as f64),
+            b'd' | b't' => Val::Num(self.i32()? as f64),
             b'f' => Val::Num(self.f64()?),
             b'h' => {
                 // Inside the changes an intersection's points carry eleven
                 // values: the position comes first.
-                let p = vec![self.f64()?, self.f64()?, self.f64()?];
+                let p = self.reals(3)?;
                 if self.tagged {
                     for _ in 0..8 {
                         self.f64()?;
@@ -343,18 +440,9 @@ impl<'a> Reader<'a> {
                 }
                 Val::Nums(p)
             }
-            b'v' | b'b' | b'i' => {
-                let n = match kind {
-                    b'v' => 3,
-                    b'b' => 6,
-                    _ => 2,
-                };
-                let mut out = Vec::with_capacity(n);
-                for _ in 0..n {
-                    out.push(self.f64()?);
-                }
-                Val::Nums(out)
-            }
+            b'v' => Val::Nums(self.reals(3)?),
+            b'b' => Val::Nums(self.reals(6)?),
+            b'i' => Val::Nums(self.reals(2)?),
             _ => Val::Nums(Vec::new()),
         })
     }
@@ -384,6 +472,9 @@ impl<'a> Reader<'a> {
         let mut node = Node { fields: vec![(type_field, Val::Str(names.list[layout.name as usize].clone()))] };
         for field in &layout.fields {
             let n = if field.n == 0.0 { count as f64 } else { field.n };
+            if n > self.bytes.len() as f64 {
+                return Err(Thrown("the Parasolid data is damaged"));
+            }
             let value = if field.n == 1.0 {
                 self.one(field.kind)?
             } else if field.kind == b'c' {
@@ -402,6 +493,9 @@ impl<'a> Reader<'a> {
                 }
             };
             node.set(field.name, value);
+        }
+        for _ in 0..self.user {
+            self.i32()?;
         }
         Ok(Some((index, node)))
     }
@@ -442,8 +536,9 @@ impl Nodes {
 }
 
 /// readTransmit: a transmit's nodes, by index.
-fn read_transmit(bytes: &[u8], schema: &Schema, names: &mut Names, type_field: u32) -> R<Nodes> {
-    let mut r = Reader { bytes, at: 0, layouts: HashMap::new(), tagged: false };
+pub fn read_transmit(bytes: &[u8], schema: &Schema, names: &mut Names) -> R<Nodes> {
+    let type_field = names_type(names);
+    let mut r = Reader::new(bytes);
     r.header()?;
     let mut nodes = Nodes::default();
     while let Some((k, node)) = r.node(schema, names, type_field)? {
@@ -465,7 +560,7 @@ struct Mark {
 
 /// readDeltas: a deltas transmit's marks, by index, and the newest mark.
 fn read_deltas(bytes: &[u8], schema: &Schema, names: &mut Names, type_field: u32) -> R<(f64, HashMap<u64, (f64, Mark)>)> {
-    let mut r = Reader { bytes, at: 0, layouts: HashMap::new(), tagged: false };
+    let mut r = Reader::new(bytes);
     r.header()?;
     let mut current = 0.0;
     let mut marks: HashMap<u64, (f64, Mark)> = HashMap::new();
@@ -531,8 +626,10 @@ fn read_deltas(bytes: &[u8], schema: &Schema, names: &mut Names, type_field: u32
     Ok((current, marks))
 }
 
+/// The field that a node's own type is kept in. (A few, such as an
+/// INSTANCE, have a field called `type` as well.)
 fn names_type(names: &mut Names) -> u32 {
-    names.id(b"type")
+    names.id(b"*")
 }
 
 /// One stored state's nodes.
@@ -544,7 +641,7 @@ pub struct State {
 /// the partition itself.
 pub fn read_history(partition: &[u8], deltas: Option<&[u8]>, schema: &Schema, names: &mut Names) -> R<Vec<State>> {
     let type_field = names_type(names);
-    let mut nodes = read_transmit(partition, schema, names, type_field)?;
+    let mut nodes = read_transmit(partition, schema, names)?;
     let Some(deltas) = deltas else { return Ok(vec![State { nodes }]) };
     let (current, mut marks) = read_deltas(deltas, schema, names, type_field)?;
     let mut states = Vec::new();
@@ -575,7 +672,7 @@ pub fn read_history(partition: &[u8], deltas: Option<&[u8]>, schema: &Schema, na
 /// What feature names are made of: the values of each UNICODE_VALUES node,
 /// in order (src/kernels/parasolid.js turns them into text).
 pub fn unicode_values(nodes: &Nodes, names: &mut Names) -> Vec<Vec<f64>> {
-    let kind = names.id(b"type");
+    let kind = names.id(b"*");
     let values = names.id(b"values");
     let mut out = Vec::new();
     for (_, node) in nodes.iter() {
@@ -594,6 +691,8 @@ pub fn unicode_values(nodes: &Nodes, names: &mut Names) -> Vec<Vec<f64>> {
 /// The field names meshing reads.
 struct F {
     kind: u32,
+    /// What a region says it is: solid or not.
+    own_type: u32,
     shell: u32,
     front_shell: u32,
     body: u32,
@@ -666,7 +765,8 @@ struct F {
 impl F {
     fn new(n: &mut Names) -> F {
         F {
-            kind: n.id(b"type"),
+            kind: n.id(b"*"),
+            own_type: n.id(b"type"),
             shell: n.id(b"shell"),
             front_shell: n.id(b"front_shell"),
             body: n.id(b"body"),
@@ -1763,6 +1863,21 @@ fn with(node: &Node, field: u32, value: Val) -> Node {
     n
 }
 
+/// A cone's origin and its radius there. One given from its tip has none to
+/// tell which way round it starts, so that is moved to where it has.
+fn cone_from(g: &Get, s: &Node) -> (Option<V3>, f64) {
+    let f = &g.f;
+    let num = |field: u32| g.num(s, field).unwrap_or(f64::NAN);
+    let (origin, radius) = (g.v3(s, f.pvec), num(f.radius));
+    match (origin, g.v3(s, f.axis)) {
+        (Some(o), Some(axis)) if radius == 0.0 => {
+            let along = 0.01 * num(f.cos_half_angle) / num(f.sin_half_angle);
+            (Some(add3(o, scale3(unit3(axis), along))), 0.01)
+        }
+        _ => (origin, radius),
+    }
+}
+
 fn face_surface(g: &Get, surface: Option<&Node>) -> R<FaceSurface> {
     let f = &g.f;
     let Some(s) = surface else { return Ok(FaceSurface::Nothing) };
@@ -1775,7 +1890,8 @@ fn face_surface(g: &Get, surface: Option<&Node>) -> R<FaceSurface> {
     }
     if g.kind(s, b"CONE") {
         let half = unsafe { atan2(num(f.sin_half_angle), num(f.cos_half_angle)) };
-        return Ok(FaceSurface::Desc(SurfaceDesc::Cone { origin: g.v3(s, f.pvec), axis: g.v3(s, f.axis), radius: num(f.radius), half_angle: half }));
+        let (origin, radius) = cone_from(g, s);
+        return Ok(FaceSurface::Desc(SurfaceDesc::Cone { origin, axis: g.v3(s, f.axis), radius, half_angle: half }));
     }
     if g.kind(s, b"SPHERE") {
         return Ok(FaceSurface::Desc(SurfaceDesc::Sphere { origin: g.v3(s, f.centre), radius: num(f.radius) }));
@@ -2140,7 +2256,7 @@ fn face_body(g: &Get, face: &Node) -> Option<f64> {
 /// Whether a face's solid is on the side its normal points to.
 fn face_turned(g: &Get, face: &Node) -> bool {
     let f = &g.f;
-    let solid = |shell: u32| g.at(face, shell).and_then(|s| g.at(s, f.region)).is_some_and(|r| g.is(r, f.kind, b"S"));
+    let solid = |shell: u32| g.at(face, shell).and_then(|s| g.at(s, f.region)).is_some_and(|r| g.is(r, f.own_type, b"S"));
     solid(f.front_shell) && !solid(f.shell)
 }
 
@@ -2158,6 +2274,8 @@ fn face_loops(g: &Get, face: &Node, turned: bool, at: &mut dyn FnMut(f64) -> usi
     let mut loops = Vec::new();
     let mut lp = g.at(face, f.lp);
     let mut n = 0;
+    // (In a damaged file a loop can come back to elsewhere than its start.)
+    let mut met: HashSet<u64> = HashSet::new();
     while let (Some(l), true) = (lp, n < 10000) {
         let mut ring: Vec<(f64, bool)> = Vec::new();
         let first = g.num(l, f.halfedge);
@@ -2165,6 +2283,9 @@ fn face_loops(g: &Get, face: &Node, turned: bool, at: &mut dyn FnMut(f64) -> usi
         let mut m = 0;
         while k.is_some_and(unc_geometry::truthy) && m < 100000 {
             let Some(fin) = g.node(k) else { break };
+            if !met.insert(key(k.unwrap())) {
+                break;
+            }
             if g.truthy(fin, f.edge) {
                 ring.push((at(g.num(fin, f.edge).unwrap()) as f64, !g.is(fin, f.sense, b"-")));
             }
@@ -2187,51 +2308,62 @@ fn face_loops(g: &Get, face: &Node, turned: bool, at: &mut dyn FnMut(f64) -> usi
     loops
 }
 
-/// meshBodies: the bodies of one state, each with its faces meshed.
-pub fn mesh_bodies(nodes: &Nodes, names: &mut Names) -> R<Vec<BodyMesh>> {
-    let g = Get { nodes, f: F::new(names), fine: false };
-    let f = &g.f;
-    let mut edge_at: HashMap<u64, usize> = HashMap::new();
-    let mut edge_list: Vec<Edge> = Vec::new();
-    let mut order: Vec<u64> = Vec::new();
-    let mut bodies: HashMap<u64, (f64, Vec<PartFace>, Vec<f64>)> = HashMap::new();
-    for (index, face) in nodes.iter() {
+/// The bodies that faces are of, in the order first met, each with its faces'
+/// nodes.
+fn faces_by_body(g: &Get) -> Vec<(f64, Vec<f64>)> {
+    let mut at: HashMap<u64, usize> = HashMap::new();
+    let mut out: Vec<(f64, Vec<f64>)> = Vec::new();
+    for (index, face) in g.nodes.iter() {
         if !g.kind(face, b"FACE") {
             continue;
         }
-        let Some(body) = face_body(&g, face) else { continue };
-        let reversed = face_turned(&g, face);
-        let loops = face_loops(&g, face, reversed, &mut |e| {
+        let Some(body) = face_body(g, face) else { continue };
+        let slot = *at.entry(key(body)).or_insert_with(|| {
+            out.push((body, Vec::new()));
+            out.len() - 1
+        });
+        out[slot].1.push(index);
+    }
+    out
+}
+
+/// One body's faces meshed, and its edges' nodes with the points along each,
+/// in metres.
+fn mesh_faces(g: &Get, body: f64, nodes: &[f64]) -> (BodyMesh, Vec<(f64, Vec<V3>)>) {
+    let mut edge_at: HashMap<u64, usize> = HashMap::new();
+    let mut edge_nodes: Vec<f64> = Vec::new();
+    let mut edges: Vec<Edge> = Vec::new();
+    let mut faces: Vec<PartFace> = Vec::new();
+    for &index in nodes {
+        let Some(face) = g.nodes.get(index) else { continue };
+        let reversed = face_turned(g, face);
+        let loops = face_loops(g, face, reversed, &mut |e| {
             *edge_at.entry(key(e)).or_insert_with(|| {
-                let run = edge_run(&g, g.node(Some(e))).ok().flatten();
-                edge_list.push(Edge::Points(run.map(|run| run.points).unwrap_or_default()));
-                edge_list.len() - 1
+                let run = edge_run(g, g.node(Some(e))).ok().flatten();
+                edges.push(Edge::Points(run.map(|run| run.points).unwrap_or_default()));
+                edge_nodes.push(e);
+                edges.len() - 1
             })
         });
-        let surface = g.at(face, f.surface);
-        let inward = face_inward(&g, face, reversed);
-        let (desc, make) = match face_surface(&g, surface)? {
+        let surface = g.at(face, g.f.surface);
+        let inward = face_inward(g, face, reversed);
+        // (A face whose surface can't be read is filled from its edges.)
+        let (desc, make) = match face_surface(g, surface).unwrap_or(FaceSurface::Nothing) {
             FaceSurface::Nothing => (None, None),
             FaceSurface::Desc(d) => (Some(d), None),
             FaceSurface::Make(m) => (None, Some(m)),
         };
-        let k = key(body);
-        if !bodies.contains_key(&k) {
-            order.push(k);
-            bodies.insert(k, (body, Vec::new(), Vec::new()));
-        }
-        let entry = bodies.get_mut(&k).unwrap();
-        let id = entry.1.len();
-        entry.1.push(PartFace { id, loops, surface: desc, spline: None, box_: None, area: f64::NAN, outside: if inward { -1.0 } else { 1.0 }, make, finished: None });
-        entry.2.push(index);
+        faces.push(PartFace { id: faces.len(), loops, surface: desc, spline: None, box_: None, area: f64::NAN, outside: if inward { -1.0 } else { 1.0 }, make, finished: None });
     }
-    let mut out = Vec::new();
-    for k in order {
-        let (body, faces, face_nodes) = bodies.remove(&k).unwrap();
-        let mesh = part::mesh_part(&faces, &edge_list, None);
-        forget_surfaces();
-        let ids: Vec<f64> = mesh.face_ids.iter().map(|&i| face_nodes[i]).collect();
-        out.push(BodyMesh { body, mesh, face_nodes: ids });
-    }
-    Ok(out)
+    let mesh = part::mesh_part(&faces, &edges, None);
+    forget_surfaces();
+    let face_nodes = mesh.face_ids.iter().map(|&i| nodes[i]).collect();
+    let runs = edge_nodes.into_iter().zip(edges).map(|(node, edge)| (node, if let Edge::Points(points) = edge { points } else { Vec::new() })).collect();
+    (BodyMesh { body, mesh, face_nodes }, runs)
+}
+
+/// meshBodies: the bodies of one state, each with its faces meshed.
+pub fn mesh_bodies(nodes: &Nodes, names: &mut Names) -> R<Vec<BodyMesh>> {
+    let g = Get { nodes, f: F::new(names), fine: false };
+    Ok(faces_by_body(&g).into_iter().map(|(body, faces)| mesh_faces(&g, body, &faces).0).collect())
 }

@@ -1,4 +1,4 @@
-// SolidWorks parts' Parasolid history (crates/parasolid).
+// Parasolid files and SolidWorks parts' Parasolid history (crates/parasolid).
 
 import { exportsOf, textOf } from './module.js';
 
@@ -75,4 +75,80 @@ export function parasolidShape(file, state, k) {
     const found = e.ps_shape(file, state, k);
     if (found < 0) throw new Error(textOf());
     return found ? new Float64Array(e.memory.buffer, e.result(), e.result_len()).slice() : null;
+}
+
+const wide = (codes) => { let text = ''; for (const code of codes) text += String.fromCharCode(code); return text; };
+
+// A Parasolid file, from after its header, and the schema as text. Gives its
+// `file`, for transmitBody and parasolidShape (as state 0) until closeParasolid;
+// its `bodies` as { faces, wires, name, density, clear }: how many faces and
+// edges without one, the density in kg/m3 and how clear it is from 0 to 1,
+// null where it doesn't say; its `assemblies` as { node, name }; the
+// `instances` of those and of bodies, as { inside, of, name, matrix } (`of`
+// being a node: a body's is its own `node`), in metres; and how many faces are
+// `faceted`, a mesh rather than a surface.
+export function openTransmit(bytes, schema) {
+    const e = exportsOf();
+    const text = new TextEncoder().encode(schema);
+    const at = e.bytes(bytes.length + text.length);
+    const into = new Uint8Array(e.memory.buffer, at, bytes.length + text.length);
+    into.set(bytes, 0);
+    into.set(text, bytes.length);
+    const file = e.xt_open(bytes.length, text.length);
+    if (file < 0) throw new Error(textOf());
+    const r = new Float64Array(e.memory.buffer, e.result(), e.result_len());
+    let k = 0;
+    const next = () => r[k++];
+    const many = (make) => Array.from({ length: next() }, make);
+    const known = (value) => (value < 0 ? null : value);
+    const name = () => {
+        const [kind, length] = [next(), next()];
+        const codes = r.subarray(k, (k += length));
+        if (!kind) return null;
+        return kind === 2 ? wide(codes) : new TextDecoder().decode(Uint8Array.from(codes));
+    };
+    const bodies = many(() => ({ node: next(), faces: next(), wires: next(), name: name(), density: known(next()), clear: known(next()) }));
+    const assemblies = many(() => ({ node: next(), name: name() }));
+    const instances = many(() => ({ node: next(), inside: next(), of: next(), name: name(), matrix: Array.from({ length: 16 }, next) }));
+    return { file, bodies, assemblies, instances, faceted: next() };
+}
+
+const SURFACES = [
+    () => null,
+    (point, normal) => ({ kind: 'plane', point, normal }),
+    (point, axis, radius) => ({ kind: 'cylinder', point, axis, radius }),
+    (point, axis, angle) => ({ kind: 'cone', point, axis, angle }),
+    (point, axis, radius) => ({ kind: 'sphere', point, radius }),
+    (point, axis, major, minor) => ({ kind: 'torus', point, axis, major, minor }),
+];
+
+// The k-th body of a Parasolid file, meshed: { triangles, normals, faceStarts,
+// edges, edgeStarts, faceSurfaces, faceColors, approximate }.
+export function transmitBody(file, k) {
+    const e = exportsOf();
+    if (!e.xt_body(file, k)) throw new Error('no such body');
+    const { buffer } = e.memory;
+    const r = new Float64Array(buffer, e.result(), e.result_len());
+    const [triangles, normals, edges, faces, approximate, runs] = r;
+    const floats = (from, n) => new Float32Array(buffer, e.floats() + 4 * from, n).slice();
+    const edgeStarts = new Uint32Array(runs);
+    let segments = 0;
+    for (let j = 0; j < runs; j++) {
+        edgeStarts[j] = segments;
+        segments += r[6 + j] / 6;
+    }
+    const faceColors = [];
+    const faceSurfaces = [];
+    for (let j = 6 + runs; faceColors.length < faces; j += 12) {
+        faceColors.push(r[j] < 0 ? null : Array.from(r.subarray(j, j + 3)));
+        const n = r.subarray(j + 3, j + 12);
+        faceSurfaces.push(SURFACES[n[0]](Array.from(n.subarray(1, 4)), Array.from(n.subarray(4, 7)), n[7], n[8]));
+    }
+    return {
+        triangles: floats(0, triangles),
+        normals: floats(triangles, normals),
+        faceStarts: new Uint32Array(buffer, e.wholes(), faces).slice(),
+        edges: floats(triangles + normals, edges),
+        edgeStarts, faceSurfaces, faceColors, approximate,
+    };
 }

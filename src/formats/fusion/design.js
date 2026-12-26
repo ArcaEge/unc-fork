@@ -1,16 +1,17 @@
 // Reads one .f3d: its display data, names, timeline and materials, and
 // the designs it links to.
 
+import { copyBody, undo } from '../../core/copies.js';
+import { multiply } from '../../core/matrices.js';
 import { inTurns } from '../../core/pace.js';
 import { listZip, unzipEntry } from '../../core/zip.js';
 import { isUnpainted, paintBodies, readAppearances, readAssetNames } from './appearances.js';
 import { designEntries, entryEnding, findUtf16 } from './bytes.js';
 import { nameComponentSketches, nameComponents, readComponents } from './components.js';
 import { describeFaces, drawHiddenBodies, readBreps } from './exact.js';
-import { copyBody, undo } from './copies.js';
 import { exactEntry, findLooks, lookOf, readHistoryOf } from './history.js';
 import { bodyRecords, nameBodies, nameSketches, readBodies, readBodyRecords, readRootName, readUpAxis } from './names.js';
-import { copyGroup, multiply, placeComponent, sceneIn } from './scene.js';
+import { copyGroup, placeComponent, sceneIn } from './scene.js';
 import { drawExact, PLACE, readInside, readLinks, readOccurrences, readOff, rigidAt, sorted } from './undrawn.js';
 import { attachParameters, inOrder, readParameters, readTimeline } from './timeline.js';
 

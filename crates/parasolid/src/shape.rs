@@ -210,7 +210,8 @@ fn put_surface(g: &Get, surface: Option<&Node>, loops: &[Vec<V3>], out: &mut Vec
         let axis = unit3(v3(f.axis)?);
         let round = g.kind(s, b"CYLINDER");
         let (sine, cosine) = if round { (0.0, 1.0) } else { (num(f.sin_half_angle), num(f.cos_half_angle)) };
-        let mut n = [v3(f.pvec)?, axis, scale3(aside(v3(f.pvec)?, axis, loops), num(f.radius))].concat();
+        let (origin, radius) = if round { (v3(f.pvec)?, num(f.radius)) } else { let (o, r) = cone_from(g, s); (o.ok_or(Thrown("a cone has no place"))?, r) };
+        let mut n = [origin, axis, scale3(aside(origin, axis, loops), radius)].concat();
         n.extend([if cosine < 0.0 { -sine } else { sine }, cosine.abs(), 1.0]);
         put(out, CONE, &n);
     } else if g.kind(s, b"SPHERE") {
@@ -417,7 +418,7 @@ pub fn body_shape(nodes: &Nodes, names: &mut Names, k: usize) -> R<Option<Vec<f6
         let turned = face_turned(&g, face);
         // The shell on its solid's side; a sheet's faces are one.
         let side = g.num(face, if turned { f.front_shell } else { f.shell });
-        let region = g.node(side).filter(|s| g.at(s, f.region).is_some_and(|r| g.is(r, f.kind, b"S"))).and_then(|s| g.num(s, f.region));
+        let region = g.node(side).filter(|s| g.at(s, f.region).is_some_and(|r| g.is(r, f.own_type, b"S"))).and_then(|s| g.num(s, f.region));
         let (shell, lump) = match (side, region) {
             (Some(shell), Some(region)) => (key(shell), key(region)),
             _ => (u64::MAX, u64::MAX),
@@ -535,7 +536,8 @@ mod tests {
     impl Made {
         fn put(&mut self, k: f64, kind: &str, fields: &[(&str, Val)]) {
             let mut node = Node { fields: Vec::new() };
-            node.set(self.names.id(b"type"), Val::Str(kind.as_bytes().to_vec()));
+            let own = names_type(&mut self.names);
+            node.set(own, Val::Str(kind.as_bytes().to_vec()));
             for (name, value) in fields {
                 node.set(self.names.id(name.as_bytes()), value.clone());
             }
@@ -585,6 +587,25 @@ mod tests {
             m.put(50.0 + k, "FACE", &[("sense", text("+")), ("shell", at(3.0)), ("surface", at(30.0 + k)), ("loop", at(40.0 + k))]);
         }
         m
+    }
+
+    #[test]
+    fn a_cone_given_from_its_tip_is_drawn() {
+        let mut m = rod();
+        let half = std::f64::consts::FRAC_1_SQRT_2;
+        // Its far end is three times as wide, so its tip is 1 cm below it.
+        m.put(20.0, "CIRCLE", &[("sense", text("+")), ("centre", place([0.0, 0.0, 0.02])), ("normal", place([0.0, 0.0, 1.0])), ("x_axis", place([1.0, 0.0, 0.0])), ("radius", at(0.03))]);
+        let tip = [("sense", text("+")), ("pvec", place([0.0, 0.0, -0.01])), ("axis", place([0.0, 0.0, 1.0])), ("radius", at(0.0)), ("sin_half_angle", at(half)), ("cos_half_angle", at(half)), ("x_axis", place([1.0, 0.0, 0.0]))];
+        m.put(32.0, "CONE", &tip);
+        let found = mesh_bodies(&m.nodes, &mut m.names).ok().unwrap();
+        assert_eq!(found[0].face_nodes, [50.0, 51.0, 52.0]);
+        let from = found[0].mesh.face_starts[2] as usize * 9;
+        let area: f64 = found[0].mesh.triangles[from..].chunks_exact(9).map(|t| {
+            let at = |k: usize| [t[k] as f64, t[k + 1] as f64, t[k + 2] as f64];
+            length3(cross3(sub3(at(3), at(0)), sub3(at(6), at(0)))) / 2.0
+        }).sum();
+        let wanted = PI * (1.0 + 3.0) * 2.0 * 2f64.sqrt();
+        assert!((area / wanted - 1.0).abs() < 0.01, "{area} isn't {wanted}");
     }
 
     #[test]

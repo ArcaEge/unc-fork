@@ -1,6 +1,6 @@
-// Which way up a STEP file stands. The format has no place to say, and each
-// program writes the coordinates it works in, so this is worked out from the
-// program its header names and from the shape.
+// Which way up a STEP or Parasolid file stands. Neither has a place to say, and
+// each program writes the coordinates it works in, so this is worked out from
+// the program its header names and from the shape.
 
 // Programs that stand a new part on its Y axis. Their files come either way up,
 // as many people model on another plane.
@@ -16,7 +16,7 @@ const Y_UP = /solidworks|swstep|autodesk inventor|\bcreo\b|pro\/engineer/i;
 //
 // `so` is what nothing() gave, for bodies that come a few at a time: each call
 // adds its bodies to those before.
-export function stepUpAxis(programs, bodies, so = nothing()) {
+export function guessUpAxis(programs, bodies, so = nothing()) {
     const { facing, size } = flatness(bodies, so);
     const lead = facing[1] - facing[2];
     if (Y_UP.test(programs)) return lead > 0.05 ? 'y' : 'z';

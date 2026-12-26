@@ -14,11 +14,7 @@
 
 import { massOf } from '../../core/mass.js';
 import { closeParasolid, openParasolid, parasolidBodies, parasolidShape } from '../../kernels/parasolid.js';
-import { BASE_SCHEMA } from './schema.js';
-
-// The base schema as the module takes it: a type a line, its number first.
-let schema = null;
-const schemaText = () => (schema ??= Object.entries(BASE_SCHEMA).map(([number, text]) => `${number} ${text}`).join('\n'));
+import { schemaText } from '../../kernels/parasolid-schema.js';
 
 // Every state the history keeps, oldest first (the last is the partition
 // itself): `names` holds each state's feature names, and `state(index)`

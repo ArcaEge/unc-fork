@@ -4,7 +4,7 @@
 // viewer to draw that one again, and its arrays are worked out for whoever
 // reads them, and let go of after.
 
-import { multiply, place, rotate } from './scene.js';
+import { multiply, place, rotate } from './matrices.js';
 
 const ARRAYS = { triangles: place, normals: rotate, edges: place };
 const STILL = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];

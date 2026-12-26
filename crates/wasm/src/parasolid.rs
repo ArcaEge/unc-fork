@@ -6,6 +6,8 @@ use unc_parasolid as ps;
 struct PsFile {
     states: Vec<ps::State>,
     names: ps::Names,
+    /// For a file of its own, what is in it.
+    contents: Option<ps::file::Contents>,
 }
 
 static mut PS_FILES: Vec<Option<Box<PsFile>>> = Vec::new();
@@ -39,10 +41,61 @@ pub extern "C" fn ps_open(partition: usize, deltas: usize, schema: usize) -> i32
                         RESULT.extend_from_slice(&list);
                     }
                 }
-                PS_FILES.push(Some(Box::new(PsFile { states, names })));
+                PS_FILES.push(Some(Box::new(PsFile { states, names, contents: None })));
                 (PS_FILES.len() - 1) as i32
             }
         }
+    }
+}
+
+/// Reads a Parasolid file (what follows its header) and the schema's text in
+/// `bytes`, in that order. A handle with what is in it in `result` (as
+/// file.rs's numbers() says), or -1 with the reason in `text`. ps_bodies and
+/// ps_shape take it too, as a history of one state.
+#[no_mangle]
+pub extern "C" fn xt_open(length: usize, schema: usize) -> i32 {
+    unsafe {
+        let bytes = std::mem::take(&mut BYTES);
+        TEXT = Vec::new();
+        let mut names = ps::new_names();
+        let text = String::from_utf8_lossy(&bytes[length..length + schema]).into_owned();
+        let base = ps::schema(&text, &mut names);
+        match ps::read_transmit(&bytes[..length], &base, &mut names) {
+            Err(e) => {
+                TEXT = e.0.as_bytes().to_vec();
+                -1
+            }
+            Ok(nodes) => {
+                let contents = ps::file::contents(&nodes, &mut names);
+                RESULT = contents.numbers(&nodes, &mut names);
+                RESULT.push(ps::file::meshes(&nodes, &mut names) as f64);
+                PS_FILES.push(Some(Box::new(PsFile { states: vec![ps::State { nodes }], names, contents: Some(contents) })));
+                (PS_FILES.len() - 1) as i32
+            }
+        }
+    }
+}
+
+/// One of its bodies, meshed: 1, or 0 for none. `result` has the counts of
+/// triangle floats, normal floats, edge floats and faces, and how many faces
+/// were approximated, then what file.rs's body() says of its edges and faces.
+/// The triangles, normals and edges are in `floats` and the face starts in
+/// `wholes`.
+#[no_mangle]
+pub extern "C" fn xt_body(handle: usize, k: usize) -> i32 {
+    unsafe {
+        let Some(file) = PS_FILES.get_mut(handle).and_then(|f| f.as_mut()) else { return 0 };
+        let PsFile { states, names, contents: Some(contents) } = &mut **file else { return 0 };
+        let mut edges = Vec::new();
+        let mut rest = Vec::new();
+        let Some(b) = contents.body(&states[0].nodes, names, k, &mut edges, &mut rest) else { return 0 };
+        RESULT = vec![b.mesh.triangles.len() as f64, b.mesh.normals.len() as f64, edges.len() as f64, b.face_nodes.len() as f64, b.mesh.approximate as f64];
+        RESULT.extend(rest);
+        FLOATS = b.mesh.triangles;
+        FLOATS.extend_from_slice(&b.mesh.normals);
+        FLOATS.extend_from_slice(&edges);
+        WHOLES = b.mesh.face_starts;
+        1
     }
 }
 
