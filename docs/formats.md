@@ -4,7 +4,7 @@ Each has its own folder in `src/formats/`, and the comments there say how the fo
 
 ## Fusion: `.f3d`, `.f3z`
 
-A `.f3d` is a zip holding the meshes Fusion last drew, so bodies come straight from those. Exact shapes are read too (`crates/fusion`): for bodies that were hidden when it was saved (the bigger ones when `loadHidden` asks), for telling measuring what each face is, and for rolling back, since Fusion keeps its modelling history in the file. A `.f3z` is a design with the ones it links to, drawn where they are placed, as many times as they are, and so are the ones those link to. A body that is another's copy says so (`copy`), and takes no memory of its own (`copies.js`). A component used more than once is written out once, and what was moved, given an appearance or switched off inside only one of its copies is so in that one alone.
+A `.f3d` is a zip holding the meshes Fusion last drew, so bodies come straight from those. Exact shapes are read too (`crates/fusion`): for bodies that were hidden when it was saved (the bigger ones when `loadHidden` asks), for telling measuring what each face is, and for rolling back, since Fusion keeps its modelling history in the file. A `.f3z` is a design with the ones it links to, drawn where they are placed, as many times as they are, and so are the ones those link to. A body that is another's copy says so (`copy`), and takes no memory of its own (`core/copies.js`). A component used more than once is written out once, and what was moved, given an appearance or switched off inside only one of its copies is so in that one alone.
 
 Only the folder marked `[Active]` is read. A design can hold others, such as the simplified copy a simulation study works on, with a timeline and names of its own. One saved by an older Fusion may have no drawn meshes, and is drawn from its exact shapes instead (`undrawn.js`). There the design segment says where every part is, which are hidden, which were given an appearance, and which bodies a component still has, since a B-rep file keeps ones that are gone. Hundreds of its parts can be the same few screws, each in a B-rep file of its own, so files with the same bodies in them are meshed once, and their bodies are copies of one (`brepMesher` in `exact.js`). It rolls back as others do: each component's bodies by the history in its own B-rep file, and each part comes in at the step that made its occurrence.
 
@@ -36,11 +36,21 @@ Not read: files from SolidWorks 2014 or older, and what a feature's dialog holds
 
 Meshed by OpenCascade, with STEP's names, colours and assembly tree. There is no history in these.
 
-A STEP file doesn't say which way is up. `up.js` guesses from the program that wrote it and which way its flat faces point: SolidWorks, Inventor and Creo files stand on whichever of Y and Z has more, and any other is Z up unless it is plainly a slab on its edge.
+A STEP file doesn't say which way is up. `core/up.js` guesses from the program that wrote it and which way its flat faces point: SolidWorks, Inventor and Creo files stand on whichever of Y and Z has more, and any other is Z up unless it is plainly a slab on its edge.
 
 A STEP file larger than about 1.5 MB is divided into small ones that are meshed side by side ([how](architecture.md#big-step-files)). It comes out as it would in one go, with two small differences. How finely shapes are meshed goes by the size of the whole design, which unc then works out by itself. That is nearly always what OpenCascade makes of it, but may be off by a fraction of a percent where a spline is furthest out, and curved faces then have slightly more or fewer triangles. And a shape that OpenCascade can't mesh is left out and named in `hiddenBodies`, where in one go it would have ended the opening.
 
 In an assembly, OpenCascade loses the colours of single faces, and the colours of solids that share a part with others. That is so in one go and in pieces alike.
+
+## Parasolid: `.x_t` `.x_b` `.xmt_txt` `.xmt_bin`
+
+What SolidWorks, NX, Solid Edge, Onshape and other programs built on Parasolid pass their exact shapes in: a few lines about the file, then a "transmit", as text or as binary with either end of a number first. The same reader as for SolidWorks' history (`crates/parasolid`) meshes it, with no need of OpenCascade, in a worker where there are any. Bodies have their names, the colours of their faces, how see-through they are and their density, where the program wrote those. An assembly has a component for each part or assembly in it, nested as they are, and a part that is there many times is drawn once and copied (`copy`). Edges with no faces are sketches. Shapes are exported to STEP with their own surfaces and curves.
+
+A transmit is a list of nodes, whose layout changed over the years. Most files say how theirs differs from a base version's. The others only name their version, and `schemaText` in `src/kernels/parasolid-schema.js` has what changed in each.
+
+Which way is up is guessed as for STEP.
+
+Not read: files from versions of Parasolid older than 7, and faces that are meshes rather than surfaces (what newer programs make of a scan or a lattice), which are left out. A body with nothing else is named in `hiddenBodies`.
 
 ## STL: `.stl`
 

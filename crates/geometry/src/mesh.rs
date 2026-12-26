@@ -737,6 +737,52 @@ fn turned_sphere(surface: &Surface, loops: &[Vec<V3>]) -> Option<Surface> {
     })
 }
 
+/// A whole ring with bites out of it, such as one with holes drilled through:
+/// where to cut it open both ways so that the cuts miss them all, and the bites
+/// as they are from there on. None for any other face.
+fn bitten_torus(surface: &Surface, loops: &[Unwrapped]) -> Option<(V2, Vec<Vec<V2>>)> {
+    // The face is on the left of its loops, so outside them all.
+    let ring = matches!(surface.shape, Shape::Torus { lemon: None, .. }) && truthy(surface.outside);
+    if !ring || !loops.iter().all(|x| x.turns == [0.0, 0.0] && signed_area(&x.uv) * surface.outside < 0.0) {
+        return None;
+    }
+    let mut low = [0.0, 0.0];
+    for (axis, start) in low.iter_mut().enumerate() {
+        let mut spans: Vec<V2> = loops
+            .iter()
+            .map(|x| {
+                let from = min_of(x.uv.iter().map(|p| p[axis]));
+                let turns = (from / TWO_PI).floor() * TWO_PI;
+                [from - turns, max_of(x.uv.iter().map(|p| p[axis])) - turns]
+            })
+            .collect();
+        spans.sort_by(|x, y| by(x[0], y[0]));
+        // The widest gap between one and the next, the first being next to the
+        // last again after a turn.
+        let mut reach = spans.iter().fold(0.0, |most, span| jmax(most, span[1] - TWO_PI));
+        let mut widest = 1e-3;
+        let mut found = false;
+        for next in spans.iter().map(|span| span[0]).chain([spans[0][0] + TWO_PI]) {
+            if next - reach > widest && reach > 0.0 {
+                widest = next - reach;
+                *start = (next + reach) / 2.0;
+                found = true;
+            }
+            for span in spans.iter().filter(|span| span[0] == next) {
+                reach = jmax(reach, span[1]);
+            }
+        }
+        if !found {
+            return None;
+        }
+    }
+    let bites = loops.iter().map(|x| {
+        let shift: Vec<f64> = (0..2).map(|axis| ((min_of(x.uv.iter().map(|p| p[axis])) - low[axis]) / TWO_PI).floor() * TWO_PI).collect();
+        x.uv.iter().map(|p| [p[0] - shift[0], p[1] - shift[1]]).collect()
+    });
+    Some((low, bites.collect()))
+}
+
 /// onSurface: None where it can't (and the boundary is used instead).
 pub fn on_surface(surface: &Surface, loops: &[Vec<V3>]) -> Option<Piece> {
     let turned = turned_sphere(surface, loops);
@@ -909,6 +955,9 @@ pub fn on_surface(surface: &Surface, loops: &[Vec<V3>]) -> Option<Piece> {
         let sides = coiled.as_mut().unwrap();
         sides.push(([-PI, -PI / 2.0], [PI, -PI / 2.0]));
         sides.push(([-PI, PI / 2.0], [PI, PI / 2.0]));
+    } else if let Some((low, bites)) = bitten_torus(surface, &unwrapped) {
+        outer = vec![low, [low[0] + TWO_PI, low[1]], [low[0] + TWO_PI, low[1] + TWO_PI], [low[0], low[1] + TWO_PI]];
+        holes = bites;
     } else {
         let areas: Vec<f64> = unwrapped.iter().map(|x| signed_area(&x.uv).abs()).collect();
         let biggest = max_of(areas.iter().copied());
@@ -1632,7 +1681,7 @@ pub fn mesh_face(surface: Option<&Surface>, loops: &[Vec<V3>]) -> Result<Option<
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::faces::{cone_surface, sphere_surface};
+    use crate::faces::{cone_surface, sphere_surface, torus_surface};
 
     fn area(surface: &Surface, loops: &[Vec<V3>]) -> f64 {
         let Ok(Some(piece)) = mesh_face(Some(surface), loops) else { panic!("not meshed") };
@@ -1675,6 +1724,21 @@ mod tests {
             near(area(&ball(1.0), &[ring.clone()]), 4.0 * PI * (2.0 - 1.2));
             near(area(&ball(1.0), &[ring.into_iter().rev().collect()]), 4.0 * PI * (2.0 + 1.2));
         }
+    }
+
+    #[test]
+    fn a_ring_can_have_bites_out_of_it() {
+        let mut ring = torus_surface(Some([0.0; 3]), Some(UP), Some(ACROSS), 4.0, 1.0, None).ok().unwrap().surface;
+        ring.outside = 1.0;
+        let whole = 4.0 * PI * PI * 4.0;
+        // Two small ones, the first where both parameters start again. The
+        // face is on the left of each, going round clockwise.
+        let bite = |u: f64, v: f64| along(TWO_PI, 0.0, 32, |t| unsafe { ring.from_uv([u + 0.1 * cos(t), v + 0.4 * sin(t)]) });
+        let loops = [bite(0.0, 0.0), bite(PI / 2.0, PI)];
+        // Each is an ellipse in the parameters, on the ring's outside and inside.
+        let cut = PI * 0.1 * 0.4 * (5.0 + 3.0);
+        near(area(&ring, &loops), whole - cut);
+        assert!((area(&ring, &loops) - (whole - cut)).abs() < 0.6);
     }
 
     #[test]

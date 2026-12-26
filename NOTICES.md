@@ -34,7 +34,7 @@ unc is GPL-3.0 (see LICENSE). These parts came from elsewhere.
 
 **fzstd** (a dependency, licence in its own package), MIT, Copyright (c) 2020 Arjun Barrett.
 
-**Parasolid's base schema** (`src/formats/solidworks/schema.js`): the field list of the published schema 13006, taken from the copy in the MIT-licensed ps-parser project.
+**Parasolid's base schema** (`src/kernels/parasolid-schema.js`): the field list of the published schema 13006, taken from the copy in the MIT-licensed ps-parser project.
 
 **FreeCAD's material list** (`src/formats/freecad/materials.js`): names and densities from the material cards in the FreeCAD repository.
 

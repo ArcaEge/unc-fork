@@ -19,6 +19,7 @@ import { fusion } from './formats/fusion/index.js';
 import { gcode } from './formats/gcode/index.js';
 import { gltf } from './formats/gltf/index.js';
 import { obj } from './formats/obj/index.js';
+import { parasolid } from './formats/parasolid/index.js';
 import { ply } from './formats/ply/index.js';
 import { solidworks } from './formats/solidworks/index.js';
 import { step } from './formats/step/index.js';
@@ -33,7 +34,7 @@ export { newestOnly } from './core/worker-client.js';
 export { ready };
 
 // Every kind of file unc reads by itself. Each is a plugin like any other.
-export const formats = [fusion, freecad, solidworks, step, stl, threemf, obj, ply, gltf, dxf, gcode, zip];
+export const formats = [fusion, freecad, solidworks, step, parasolid, stl, threemf, obj, ply, gltf, dxf, gcode, zip];
 
 const OCCT = 'https://cdn.jsdelivr.net/npm/occt-import-js@0.0.23/dist/';
 

@@ -14,7 +14,7 @@ src/
 crates/
   geometry/     surfaces, meshing a face, bodies from triangles, distances
   fusion/       Fusion's exact shapes and their history
-  parasolid/    SolidWorks' exact shapes and their history
+  parasolid/    Parasolid files, and SolidWorks' exact shapes and their history
   wasm/         the functions JavaScript calls; everything above in one module
 types/          the public API's types, written by hand
 ```

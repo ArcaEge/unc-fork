@@ -25,6 +25,7 @@ for (const component of design.components) {
 | FreeCAD `.FCStd` | bodies, sketches, features, rollback, joints |
 | SolidWorks `.SLDPRT` `.SLDASM` `.SLDDRW` | bodies, assemblies, mates, features, rollback; a drawing's saved picture |
 | STEP, IGES, BREP | bodies and the assembly tree |
+| Parasolid `.x_t` `.x_b` | bodies and the assembly tree |
 | STL, 3MF, OBJ, PLY, glTF `.glb` | meshes, with colours where there are any |
 | DXF, G-code | outlines and toolpaths |
 | `.zip` | the files in it, each opened by its own reader |

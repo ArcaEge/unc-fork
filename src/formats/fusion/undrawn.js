@@ -1,16 +1,17 @@
 // A design saved with no display meshes (an older Fusion could), drawn from its
 // exact shapes.
 
+import { copyBody } from '../../core/copies.js';
+import { multiply } from '../../core/matrices.js';
 import { meanwhile } from '../../core/pace.js';
 import { unzipEntry } from '../../core/zip.js';
 import { kernelShape } from '../../export/kernel-shape.js';
 import { readBrepShape } from './brep.js';
-import { copyBody } from './copies.js';
 import { entryEnding, findUtf16, isTag, lookIdAt, tagsIn, utf16 } from './bytes.js';
 import { readComponents, readShapes } from './components.js';
 import { brepMesher } from './exact.js';
 import { bodyLook, readBodies, surfaceArea } from './names.js';
-import { multiply, readString } from './scene.js';
+import { readString } from './scene.js';
 
 // The most exact geometry, unpacked, that is meshed as a design opens.
 const LIMIT = 256 * 1048576;

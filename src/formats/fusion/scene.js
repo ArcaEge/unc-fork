@@ -1,9 +1,10 @@
 // The display meshes Fusion saved: its scene graph, and the buffers the
 // graph points into.
 
+import { moveBody } from '../../core/copies.js';
+import { multiply, place } from '../../core/matrices.js';
 import { atOnce } from '../../core/pace.js';
 import { findLabels, lookIdAt, utf16 } from './bytes.js';
-import { moveBody } from './copies.js';
 
 // Primitive types are Direct3D's topology numbers.
 const LINE_LIST = 2;
@@ -240,26 +241,6 @@ function occurrencesAt(view, at) {
     if (count < 2 || count % 2 || count > 128 || at + 4 + count * 12 > view.byteLength) return null;
     const id = (k) => view.getUint32(at + 4 + k * 12 + 8, false);
     return [id(0), ...Array.from({ length: count / 2 }, (_, k) => id(k * 2 + 1))];
-}
-
-export function place(lines, m) {
-    for (let k = 0; k < lines.length; k += 3) {
-        const [x, y, z] = [lines[k], lines[k + 1], lines[k + 2]];
-        lines[k] = m[0] * x + m[4] * y + m[8] * z + m[12];
-        lines[k + 1] = m[1] * x + m[5] * y + m[9] * z + m[13];
-        lines[k + 2] = m[2] * x + m[6] * y + m[10] * z + m[14];
-    }
-    return lines;
-}
-
-export function rotate(vectors, m) {
-    for (let k = 0; k < vectors.length; k += 3) {
-        const [x, y, z] = [vectors[k], vectors[k + 1], vectors[k + 2]];
-        vectors[k] = m[0] * x + m[4] * y + m[8] * z;
-        vectors[k + 1] = m[1] * x + m[5] * y + m[9] * z;
-        vectors[k + 2] = m[2] * x + m[6] * y + m[10] * z;
-    }
-    return vectors;
 }
 
 const linksOf = (frame) => [...frame.links.map(({ id, matrix, look }) => ({ id, matrix, parentInstance: frame.instance ?? null, ...(look ? { look } : {}) })), ...frame.children.flatMap(linksOf)];
@@ -671,9 +652,3 @@ export function* sceneIn(world, stream, packed = null) {
     return components;
 }
 
-// a × b, both 4×4 column by column.
-export function multiply(a, b) {
-    const out = new Array(16).fill(0);
-    for (let c = 0; c < 4; c++) for (let r = 0; r < 4; r++) for (let k = 0; k < 4; k++) out[c * 4 + r] += a[k * 4 + r] * b[c * 4 + k];
-    return out;
-}
