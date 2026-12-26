@@ -16,7 +16,10 @@ function spanAt({ degree, knots }, t) {
     return k;
 }
 
-export function splinePoint(spline, t) {
+export const splinePoint = (spline, t) => splineAt(spline, t).slice(0, 3);
+
+// The same with its weight.
+function splineAt(spline, t) {
     const { degree, knots, points } = spline;
     const u = Math.min(knots[knots.length - degree - 1], Math.max(knots[degree], t));
     const span = spanAt(spline, u);
@@ -27,7 +30,7 @@ export function splinePoint(spline, t) {
             d[j] = mix(d[j - 1], d[j], (u - knots[k]) / (knots[k + degree - r + 1] - knots[k] || 1));
         }
     }
-    return landed(d[degree]).slice(0, 3);
+    return landed(d[degree]);
 }
 
 // The curve from `from` to `to` alone, so that it starts and ends where they
@@ -92,6 +95,92 @@ export function around(spline, from, to) {
         knots: [...first.knots.slice(0, -1), ...second.knots.slice(degree + 1).map((knot) => knot + once)],
         points: [...first.points, ...second.points.slice(1)],
     };
+}
+
+// ---------- offsets ----------
+
+// A spline surface's place at (u, v) moved by `distance` along its normal
+// there. `last` says for each way whether to take a knot from before it.
+function movedPoint({ degrees, knots, points }, distance, [u, v], last) {
+    // The control points that count and by how much, and how fast that changes.
+    const [a, b] = [u, v].map((t, way) => {
+        const degree = degrees[way];
+        const list = knots[way];
+        const most = list.length - degree - 2;
+        let span = degree;
+        while (span < most && (last[way] ? list[span + 1] < t : list[span + 1] <= t)) span++;
+        let shares = [1];
+        let lower = shares;
+        for (let r = 1; r <= degree; r++) {
+            lower = shares;
+            shares = Array(r + 1).fill(0);
+            for (let j = 0; j < r; j++) {
+                const [from, to] = [list[span - r + 1 + j], list[span + 1 + j]];
+                const part = lower[j] / (to - from || 1);
+                shares[j] += part * (to - t);
+                shares[j + 1] += part * (t - from);
+            }
+        }
+        const speeds = Array(degree + 1).fill(0);
+        for (let j = 0; j < degree; j++) {
+            const part = (degree * lower[j]) / (list[span + 1 + j] - list[span - degree + 1 + j] || 1);
+            speeds[j] -= part;
+            speeds[j + 1] += part;
+        }
+        return { first: span - degree, shares, speeds };
+    });
+    const sum = (x, y) => {
+        let total = [0, 0, 0, 0];
+        x.forEach((s, i) => y.forEach((t, j) => { total = total.map((c, k) => c + s * t * lifted(points[a.first + i][b.first + j])[k]); }));
+        return total;
+    };
+    const place = sum(a.shares, b.shares);
+    const at = landed(place);
+    const pace = (d) => [0, 1, 2].map((k) => (d[k] - at[k] * d[3]) / place[3]);
+    const normal = cross(pace(sum(a.speeds, b.shares)), pace(sum(a.shares, b.speeds)));
+    if (!(length(normal) > 0)) throw new Error('an offset with no normal');
+    return add(at.slice(0, 3), scale(unit(normal), distance));
+}
+
+// Whether a spline surface comes back to where it starts, either way.
+export function closes(surface) {
+    const [[a, b], [c, d]] = surface.knots.map((list, way) => [list[surface.degrees[way]], list[list.length - surface.degrees[way] - 1]]);
+    const at = (u, v) => splinePoint({ degree: surface.degrees[0], knots: surface.knots[0], points: surface.points.map((column) => splineAt({ degree: surface.degrees[1], knots: surface.knots[1], points: column }, v)) }, u);
+    const parts = [0.1, 0.5, 0.9];
+    const meet = (p, q) => length(sub(p, q)) < 1e-6;
+    return parts.every((t) => meet(at(a, c + (d - c) * t), at(b, c + (d - c) * t))) || parts.every((t) => meet(at(a + (b - a) * t, c), at(a + (b - a) * t, d)));
+}
+
+// A spline surface moved by `distance` along its normal, as a spline itself:
+// patches that each go through sixteen of its points, made smaller until those
+// in between are within `near` of it too.
+export function offsetSurface(surface, distance, near) {
+    for (const pieces of [1, 2, 4, 8]) {
+        const [us, vs] = surface.knots.map((list, way) => {
+            const degree = surface.degrees[way];
+            const different = [...new Set(list.slice(degree, list.length - degree))];
+            return [...different.slice(0, -1).flatMap((t, k) => Array.from({ length: pieces }, (_, j) => t + ((different[k + 1] - t) * j) / pieces)), different[different.length - 1]];
+        });
+        const at = (i, j, x, y) => movedPoint(surface, distance, [us[i] + (us[i + 1] - us[i]) * x, vs[j] + (vs[j + 1] - vs[j]) * y], [x === 1, y === 1]);
+        // The corners of a cubic through four points, a third of the way apart.
+        const corners = ([a, b, c, d]) => [a, a.map((_, k) => (-5 * a[k] + 18 * b[k] - 9 * c[k] + 2 * d[k]) / 6), a.map((_, k) => (2 * a[k] - 9 * b[k] + 18 * c[k] - 5 * d[k]) / 6), d];
+        const middle = ([a, b, c, d]) => a.map((_, k) => (a[k] + 3 * b[k] + 3 * c[k] + d[k]) / 8);
+        const points = Array.from({ length: (us.length - 1) * 3 + 1 }, () => []);
+        let off = 0;
+        for (let i = 0; i + 1 < us.length; i++) {
+            for (let j = 0; j + 1 < vs.length; j++) {
+                const through = [0, 1, 2, 3].map((x) => corners([0, 1, 2, 3].map((y) => at(i, j, x / 3, y / 3))));
+                const patch = [0, 1, 2, 3].map((y) => corners(through.map((column) => column[y])));
+                patch.forEach((row, y) => row.forEach((p, x) => { points[i * 3 + x][j * 3 + y] = [...p, 1]; }));
+                off = Math.max(off, length(sub(middle(patch.map(middle)), at(i, j, 0.5, 0.5))));
+            }
+        }
+        if (off > near && pieces < 8) continue;
+        if (off > near * 10) break;
+        const knots = [us, vs].map((list) => [list[0], ...list.flatMap((t) => [t, t, t]), list[list.length - 1]]);
+        return { degrees: [3, 3], knots, points };
+    }
+    throw new Error('an offset that no spline follows');
 }
 
 // ---------- helices ----------

@@ -703,6 +703,7 @@ struct F {
     forward: u32,
     edge: u32,
     sense: u32,
+    tolerance: u32,
     surface: u32,
     curve: u32,
     other: u32,
@@ -777,6 +778,7 @@ impl F {
             forward: n.id(b"forward"),
             edge: n.id(b"edge"),
             sense: n.id(b"sense"),
+            tolerance: n.id(b"tolerance"),
             surface: n.id(b"surface"),
             curve: n.id(b"curve"),
             other: n.id(b"other"),
@@ -1508,6 +1510,17 @@ fn curve_run(g: &Get, curve: Option<&Node>, start: Option<V3>, end: Option<V3>, 
         let round = last as f64;
         // Less than this apart (of one piece) is the same place.
         const SAME: f64 = 1e-6;
+        // Where its two surfaces only touch, a curve that comes back there
+        // stops just short of it both ways. An edge from that place is then as
+        // near one end of the chart as the other, and leaves by the one that
+        // takes it the curve's way.
+        if !closed && last > 2 && (t0 <= t1) != sense && distance3(chart[0], chart[last]) < 1e-4 {
+            if t0 < SAME || t0 > round - SAME {
+                t0 = if t0 < SAME { round } else { 0.0 };
+            } else if t1 < SAME || t1 > round - SAME {
+                t1 = if t1 < SAME { round } else { 0.0 };
+            }
+        }
         let forward = if closed { sense } else { t0 <= t1 };
         if closed {
             if forward && t1 < t0 + SAME {

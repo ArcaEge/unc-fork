@@ -1,6 +1,6 @@
 {
   "name": "@arcaege/unc",
-  "version": "0.1.19",
+  "version": "0.1.20",
   "description": "UNified CAD file parsing library: give it a CAD file, get back meshes, the assembly, the timeline and measurements",
   "license": "GPL-3.0-only",
   "repository": { "type": "git", "url": "git+https://github.com/hackclub/unc.git" },

@@ -521,6 +521,12 @@ pub fn body_shape(nodes: &Nodes, names: &mut Names, k: usize) -> R<Option<Vec<f6
         out.extend([lumps.iter().position(|&l| l == s.lump).unwrap_or(0) as f64, s.faces as f64]);
         out.extend(&s.numbers);
     }
+    // Last, how far its edges can be from the faces they are between, if any
+    // says: a part brought in from elsewhere may only fit that well.
+    let loose = parts.edge_at.keys().filter_map(|&k| g.node(Some(f64::from_bits(k))).and_then(|e| g.num(e, f.tolerance))).fold(0.0, jmax);
+    if loose > 0.0 && loose.is_finite() {
+        out.push(loose);
+    }
     Ok(Some(out))
 }
 
@@ -646,5 +652,34 @@ mod tests {
         let hole: Vec<V3> = (0..16).map(|k| (k as f64 * TWO_PI / 16.0).sin_cos()).map(|(s, c)| [1.0, 0.3 * c, 0.3 * s]).collect();
         let slit = aside([0.0; 3], [0.0, 0.0, 1.0], &[hole]);
         assert!(slit[0] < -0.99);
+    }
+
+    #[test]
+    fn an_edge_leaves_a_touching_place_by_the_right_end() {
+        // A ring whose chart stops 20 millionths of a metre short of closing.
+        let mut m = Made { names: new_names(), nodes: Nodes { order: Vec::new(), at: HashMap::new() } };
+        let on = |t: f64| [0.01 * t.cos(), 0.01 * t.sin(), 0.0];
+        let points = (0..=40).map(|k| Val::Nums(on(0.001 + (TWO_PI - 0.002) * k as f64 / 40.0).to_vec())).collect();
+        m.put(1.0, "CHART", &[("hvec", Val::List(points))]);
+        m.put(2.0, "INTERSECTION", &[("sense", text("+")), ("chart", at(1.0))]);
+        let g = Get { nodes: &m.nodes, f: F::new(&mut m.names), fine: true };
+        // From there to a quarter of the way round, each way.
+        for (along, wanted) in [(true, PI / 2.0), (false, PI * 1.5)] {
+            for touch in [on(0.0005), on(-0.0005)] {
+                let run = curve_run(&g, g.node(Some(2.0)), Some(touch), Some(on(PI / 2.0)), along).ok().flatten().unwrap();
+                let long = lengths_of(&run.points).1 / 0.01;
+                assert!((long - wanted).abs() < 0.02, "{long} isn't {wanted}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_body_says_how_loosely_its_edges_fit() {
+        let mut m = rod();
+        let plain = body_shape(&m.nodes, &mut m.names, 0).ok().flatten().unwrap();
+        m.put(21.0, "EDGE", &[("curve", at(20.0)), ("halfedge", at(22.0)), ("tolerance", at(3e-5))]);
+        let loose = body_shape(&m.nodes, &mut m.names, 0).ok().flatten().unwrap();
+        assert_eq!(loose[..plain.len()], plain);
+        assert_eq!(loose[plain.len()..], [3e-5]);
     }
 }
