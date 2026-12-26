@@ -1,6 +1,19 @@
 # The file types
 
-Each has its own folder in `src/formats/`, and the comments there say how the format is laid out.
+Each has its own folder in `src/formats/`. What unc reads of each is below. How the files themselves are laid out has a page for each format, down to the bytes for those that aren't published:
+
+| Page | Files |
+| --- | --- |
+| [Fusion](formats/fusion.md), [its design segment](formats/fusion-design.md) and [its exact shapes](formats/fusion-brep.md) | `.f3d` `.f3z` `.smb` `.smbh` |
+| [SolidWorks](formats/solidworks.md) | `.SLDPRT` `.SLDASM` `.SLDDRW` |
+| [Parasolid](formats/parasolid.md) | `.x_t` `.x_b` `.xmt_txt` `.xmt_bin` |
+| [FreeCAD](formats/freecad.md) | `.FCStd`, `.brep` as text |
+| [STEP, IGES and BREP](formats/step.md) | `.step` `.stp` `.igs` `.iges` `.brep` `.brp` |
+| [Meshes](formats/meshes.md) | `.stl` `.3mf` `.obj` `.ply` `.glb` |
+| [DXF](formats/dxf.md), [G-code](formats/gcode.md), [zip](formats/zip.md) | `.dxf` `.gcode` `.zip` |
+| [Onshape](formats/onshape.md) | what its web API gives. unc doesn't read it |
+
+They say what was confirmed on real files, what is a guess, what didn't work, and what nobody has worked out yet.
 
 ## Fusion: `.f3d`, `.f3z`
 
