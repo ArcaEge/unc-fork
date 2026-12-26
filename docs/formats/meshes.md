@@ -4,7 +4,15 @@ These are all public. This page has what unc reads of each, and what real files 
 
 ## STL
 
-No official specification. Text is `solid name`, then `facet normal … outer loop vertex … endloop endfacet`. Binary is 80 bytes of anything, a `u32` count, and 50 bytes for each triangle: a normal, three corners as floats, and two spare bytes.
+No official specification. Text is `solid name`, then `facet normal … outer loop vertex … endloop endfacet`. Binary is little-endian:
+
+| At | What |
+| --- | --- |
+| +0 | 80 bytes of anything |
+| +80 | `u32` how many triangles |
+| +84 + 50k | triangle k: its normal, 3 floats |
+| +96 + 50k | its three corners, 9 floats |
+| +132 + 50k | two spare bytes |
 
 - **Telling them apart.** Many binary files start with `solid` as well. A size that is 84 + 50 × count decides, and next a size that is large enough with no `facet normal` near the start. Some programs add bytes at the end.
 - **There is no unit.** unc takes millimetres, as slicers do.
@@ -16,6 +24,8 @@ No official specification. Text is `solid name`, then `facet normal … outer lo
 | --- | --- | --- |
 | Materialise Magics: `COLOR=` and four bytes in the header | the top bit is 0. When it is 1 the header's colour counts | the low bits |
 | VisCAM and SolidView | the top bit is 1 | the high bits |
+
+The spare bytes are a `u16`. Each channel is five bits over 31: bits 0 to 4, 5 to 9 (always green) and 10 to 14.
 
 Many exporters fill the two bytes with one value throughout. All zeros, all ones, only the top bit or all but it are taken as filler and not as a colour.
 
@@ -44,7 +54,21 @@ What slicers add, none of it in the specification:
 | `Metadata/plate_1.png`, `plate_1.gcode` | the same | a picture and the G-code of each plate. A `.gcode.3mf` can have those and no model |
 | `paint_color`, `slic3rpe:mmu_segmentation` on a triangle | Bambu Studio, OrcaSlicer, PrusaSlicer | what a triangle is painted with |
 
-**A painted triangle** has a string of hexadecimal digits that is read **from its last digit back**. In each digit the low two bits say into how many the triangle is split, less one. When that is 0 the high two bits are the filament. A 3 there means that the next digit plus 3 is. A split one is followed by its parts, which can be split again. unc gives the triangle the filament that most of its parts have.
+**A painted triangle** has a string of hexadecimal digits that is read **from its last digit back**:
+
+```
+part():
+    d = next digit
+    split = d & 3
+    if split == 0:
+        f = d >> 2
+        if f == 3:  f = next digit + 3
+        this part has the filament f       (0 is the object's own, 1 the first)
+    else:
+        part(), split + 1 times
+```
+
+So `4` is all filament 1, `8` all filament 2 and `0C` all filament 3. unc gives the triangle the filament that most of its parts have, however large they are. Which corner each part is at isn't read.
 
 Not read: beam lattices, textures, and models that are encrypted (the secure content extension). unc says which of those it is. A model file of more than 256 MB is refused.
 

@@ -6,14 +6,16 @@ Each has its own folder in `src/formats/`. What unc reads of each is below. How 
 | --- | --- |
 | [Fusion](formats/fusion.md), [its design segment](formats/fusion-design.md) and [its exact shapes](formats/fusion-brep.md) | `.f3d` `.f3z` `.smb` `.smbh` |
 | [SolidWorks](formats/solidworks.md) | `.SLDPRT` `.SLDASM` `.SLDDRW` |
-| [Parasolid](formats/parasolid.md) | `.x_t` `.x_b` `.xmt_txt` `.xmt_bin` |
+| [Parasolid](formats/parasolid.md) and [all its nodes](formats/parasolid-schema.md) | `.x_t` `.x_b` `.xmt_txt` `.xmt_bin` |
 | [FreeCAD](formats/freecad.md) | `.FCStd`, `.brep` as text |
 | [STEP, IGES and BREP](formats/step.md) | `.step` `.stp` `.igs` `.iges` `.brep` `.brp` |
 | [Meshes](formats/meshes.md) | `.stl` `.3mf` `.obj` `.ply` `.glb` |
 | [DXF](formats/dxf.md), [G-code](formats/gcode.md), [zip](formats/zip.md) | `.dxf` `.gcode` `.zip` |
 | [Onshape](formats/onshape.md) | what its web API gives. unc doesn't read it |
 
-They say what was confirmed on real files, what is a guess, what didn't work, and what nobody has worked out yet.
+Fusion, SolidWorks and Parasolid all describe a body by faces on surfaces. [From exact shapes to triangles](formats/exact-shapes.md) has the formulas they share, and how a face is made of them.
+
+The pages are meant to be enough to write a reader from, with no file at hand. To check that, readers for Fusion, SolidWorks and Parasolid were written from them alone, without looking at unc's code, and run on real files. What those got wrong or had to guess was then put into the pages. They also say what was confirmed on real files, what is a guess, what didn't work, and what nobody has worked out yet.
 
 ## Fusion: `.f3d`, `.f3z`
 

@@ -13,8 +13,11 @@ There is no one standard for the G-code of 3D printers: [Marlin](https://marlinf
 | `M82`, `M83` | the same for the extruder, E |
 | `G92` | sets where it is now. Only its E is used |
 
-- Only a move that pushes filament forward is drawn.
+- Only a move that pushes filament forward is drawn: with E above where it was, or above 0 when E is relative.
 - `G90` and `G91` don't change E here. Slicers set that once and switch the others around it.
+- An axis that a move doesn't name stays where it was. X, Y, Z and E start at 0, in millimetres, absolute.
+- A comment starts at `;`. Letters can be small or capital, and `G1` can be `G01`.
+- Arcs are cut every 7.5°. Z changes evenly along one.
 - Line numbers (`N12`) and checksums (`*34`), which a print server adds, are taken off.
 - After 1.5 million printing moves the rest is left out.
 

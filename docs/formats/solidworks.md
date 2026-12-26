@@ -24,11 +24,15 @@ The file begins with four bytes that differ from file to file and `00 00 00 04`.
 | +26 | the name, **with the two halves of each byte swapped**, so that `C` (`43`) is written `34` |
 | after it | raw Deflate, with no zlib header |
 
+To find them, try every byte for the marker. A place is a section only if the name's length is 1 to 256, all of the name is printable ASCII once swapped, the unpacked size isn't zero and the packed data ends inside the file. Go on from the next byte, not from the section's end.
+
+The name `PreviewPNG`, made into bytes, reads `05 27 56 67 96 56 77 05 e4 74`.
+
 The resemblance to a zip's local header is plain (`14 00`, `06 00` and `08 00` are a version, flags and Deflate there, and sizes follow the CRC in both), but zip readers can't open it.
 
-The file also has short records about its sections with the same marker and name. So a name can turn up more than once. unc takes the largest first, and uses the first that unpacks to exactly the size it gives.
+The file also has short records about its sections with the same marker and name. So a name can turn up more than once. Sort those with one name by packed size, the largest first, and use the first that unpacks to exactly the size it gives.
 
-Text inside the binary sections is often `ff fe ff`, a length byte, and that many characters in UTF-16.
+**Text** inside the binary sections is mostly written as `ff fe ff`, one byte with the number of characters, and that many in UTF-16. This page calls that a *marked string*. They are found by looking for the three bytes.
 
 ### The sections in a file
 
@@ -53,60 +57,94 @@ Met in every file and not decoded: `Preview`, `Contents/Config-0-ResolvedFeature
 
 `Contents/DisplayLists` has what SolidWorks draws. It is built of blocks:
 
-| At | What |
-| --- | --- |
-| +0 | `u32` bytes for each item |
-| +4 | `u32` type: 8 for whole numbers, 100 for points |
-| +8 | `u32` 2 |
-| +12 | `u32` how many items |
-| +16 | the items |
+| At | Type | What |
+| --- | --- | --- |
+| +0 | `u32` | bytes for each item |
+| +4 | `u32` | type: 8 for whole numbers, 100 for points |
+| +8 | `u32` | 2 |
+| +12 | `u32` | how many items |
+| +16 | | the items |
 
-A face is three blocks in a row:
+A face is three blocks, each starting where the last one ends:
 
-1. the lengths of its triangle strips (4 bytes an item, type 8)
-2. its corners (12 bytes, type 100), as three floats each
-3. a normal for each corner (12 bytes, type 100)
+1. the lengths of its triangle strips, a `u32` each (4 bytes an item, type 8)
+2. its corners (12 bytes an item, type 100), three floats each
+3. a normal for each corner (12 bytes an item, type 100)
 
-The corner count is the sum of the strip lengths, which is a good test for a real face. Every other triangle in a strip turns the other way. unc finds faces by trying every byte for the first block, so nothing in between has to be understood.
+The number of corners is the sum of the strip lengths, and so is the number of normals. That is a good test for a real face. A face of one strip with four corners starts
+
+```
+04 00 00 00  08 00 00 00  02 00 00 00  01 00 00 00   04 00 00 00
+0c 00 00 00  64 00 00 00  02 00 00 00  04 00 00 00   (48 bytes of corners)
+0c 00 00 00  64 00 00 00  02 00 00 00  04 00 00 00   (48 bytes of normals)
+```
+
+unc finds faces by trying every byte for the first block, so nothing in between has to be understood. After a face it goes on from its end.
+
+The strips share out the corners in order. In a strip, triangle *k* is corners *k*, *k*+1, *k*+2, and for odd *k* it is *k*+1, *k*, *k*+2.
 
 These are the faces of the configuration that was showing when the file was saved.
 
 ## Appearances
 
-An appearance is written among the meshes as a UTF-16 path that ends in `.p2m`, then three bytes of red, green and blue.
+An appearance is written among the meshes as a UTF-16 path that ends in `.p2m`, then three bytes of red, green and blue. Look for `.p2m` in UTF-16 (`2e 00 70 00 32 00 6d 00`) and go back over printable characters to the start of the path. Its name is the last part of the path without the ending.
 
-- Those three bytes are the real colour only for `color.p2m`, the plain colour. For any other they are a tint. The true look is in SolidWorks' own library, so unc has a table of approximate colours by name.
+- Those three bytes are the real colour only for `color.p2m`, the plain colour. For any other they are a tint. The true look is in SolidWorks' own library, so unc has a table of approximate colours by words in the name: gold, brass, steel, rubber, glass, red and so on. A name that has none of them is passed over.
 - The **part's own** appearance comes before the first face.
 - A **face's** comes *after* the faces it covers. So a face has the first appearance after it, and the part's when none follows. Reading it the other way round paints each group with its neighbour's colour.
 
 ## Features and dimensions
 
-`swXmlContents/KeyWords` is XML with a `<Keywords Name="…">` holding elements named `Sketch`, `Extrusion` or `Feature`, each with an `id`, a `Name` and a `Type`. The elements aren't in the order of the tree. **Ascending `id` is.** Folders, planes, lights and the like are in there too, and are left out by type.
+`swXmlContents/KeyWords` is XML:
 
-A feature's `<Dimension Name="D1">` has its value as SolidWorks shows it, units and all. `<MOD-DIAM>` in it is the diameter sign. What a dimension measures isn't said, so unc goes by how the value is written: `R…` is a radius, `⌀…` a diameter, `…°` an angle.
+```xml
+<Keywords Name="Bracket">
+  <Sketch id="12" Name="Sketch1"><Dimension Name="D1">40mm</Dimension></Sketch>
+  <Extrusion id="20" Name="Boss-Extrude1"><Dimension Name="D1">8mm</Dimension></Extrusion>
+  <Feature id="31" Name="Fillet1" Type="Fillet"><Dimension Name="D1">R3mm</Dimension></Feature>
+</Keywords>
+```
 
-The material is under `ConfigurationManager`, by name.
+(That is made up, to show the shape of it.) The elements `Sketch`, `Extrusion` and `Feature` each have an `id`, a `Name` and mostly a `Type`. They aren't in the order of the tree. **Ascending `id` is.**
+
+Folders, planes, lights and the like are in there too. unc leaves out any whose type or name is one of: Annotations, Surface Bodies, Solid Bodies, SOLIDWORKS Materials, Ambient, Directional, Spot, Point, Equations, Notes, Exploded Views, Markups, Sensors, Favorites, History, Selection Sets, Lights and Cameras, Design Binder, Comments, Origin, Plane, PLANE, Live Section Planes, Mates, ConfigurationManager.
+
+A feature's `<Dimension Name="D1">` has its value as SolidWorks shows it, units and all. `<MOD-DIAM>` in it (escaped as `&lt;MOD-DIAM&gt;`) is the diameter sign. What a dimension measures isn't said, so unc goes by how the value is written: `R…` is a radius, `⌀…` a diameter, `…°` an angle.
+
+The material is the `Material` of the element with the type `ConfigurationManager`. `Material <not specified>` means that there is none.
 
 What a feature's dialog holds beyond that (which faces, which end condition, which direction) isn't in the XML.
 
 ## About the file
 
-`docProps/ISolidWorksInformation.xml` has the title, the authors, when it was created and saved (the saver's local time, spelt out in English), and `SW_UnitsLinear`: 0 millimetres, 1 centimetres, 2 metres, 3 inches, 4 feet, and more that go on as `swLengthUnit_e` in SolidWorks' published API does. `docProps/custom.xml` has the custom properties. One that reads like `"SW-Mass@…"` is a link to a value that SolidWorks works out, not a value.
+`docProps/ISolidWorksInformation.xml` and `docProps/custom.xml` both hold properties as Office files do: `<property name="…" pid="2" …><vt:lpwstr>value</vt:lpwstr></property>`.
+
+In the first are `SW-Title`, `SW-Author`, `SW-Created Date`, `SW-Last Saved Date`, `SW-Last Saved By`, `SW-Configuration Name`, `SW-Comments`, `SW-Keywords` and `SW_UnitsLinear`. The dates are the saver's local time spelt out in English, such as "Thursday, November 12, 2026 12:33:18 AM". The units are 0 millimetres, 1 centimetres, 2 metres, 3 inches, 4 feet, and more that go on as `swLengthUnit_e` in SolidWorks' published API does.
+
+The second has the custom properties. One that reads like `"SW-Mass@…"` is a link to a value that SolidWorks works out, not a value.
+
+`PreviewPNG` is a whole PNG file.
 
 ## Exact shapes and their history
 
-`Contents/Config-0-Partition` holds Parasolid transmits, one after another, each in a frame:
+`Contents/Config-0-Partition` holds Parasolid transmits, one after another from its first byte, each in a frame:
 
-| At | What |
-| --- | --- |
-| +0 | `u32` how many bytes follow |
-| +4 | the GUID `23 1d d5 71 da 81 48 a2 a8 58 98 b2 1b 89 ef 99` |
-| +20 | chunks: a `u32` unpacked size, a `u32` packed size, then zlib data |
-| the last 8 | zeros |
+| At | Type | What |
+| --- | --- | --- |
+| +0 | `u32` | how many bytes follow this number |
+| +4 | 16 bytes | `23 1d d5 71 da 81 48 a2 a8 58 98 b2 1b 89 ef 99` |
+| +20 | | chunks, up to 8 bytes before the end |
+| the last 8 | | zeros |
 
-The chunks of a frame joined together are one transmit. The first frame is the **partition**, with the finished bodies, and the second the **deltas**, with what takes them back step by step. Both are in Parasolid's neutral binary form, with the big end of numbers first. [The Parasolid page](parasolid.md) says how they read, [deltas](parasolid.md#deltas) included.
+A chunk is a `u32` unpacked size, a `u32` packed size, and that many bytes with a zlib header (`78 01`). The chunks of a frame joined together are one transmit, starting `PS`. The next frame starts at this one's +4 plus its size.
 
-**Which feature a state belongs to** isn't written beside the state. SolidWorks tags each body with the feature that last changed it, as an attribute whose `UNICODE_VALUES` node spells the feature's name. A state's step is the latest feature its bodies name. A feature that changed no body has no state, and shows the one before.
+The first frame is the **partition**, with the finished bodies, and the second the **deltas**, with what takes them back step by step. There can be no second. Both are in Parasolid's neutral binary form, with the big end of numbers first, and a schema in three parts. [The Parasolid page](parasolid.md) says how they read, [deltas](parasolid.md#deltas) included.
+
+**Which feature a state belongs to** isn't written beside the state. SolidWorks tags each body with the feature that last changed it, as an attribute whose `UNICODE_VALUES` node spells the feature's name. So:
+
+1. for each state, take the text of every `UNICODE_VALUES` node with fewer than 200 characters
+2. look each up among the features' names, in the order of the tree. The highest place is the state's step
+3. to show the part after its first *n* features, take the last state with the highest step under *n*. A feature that changed no body has no state of its own, and shows the one before
 
 Which version of Parasolid that is depends on the release of SolidWorks. `SCH_3601228_36001_13006` and `SCH_3701250_37102_13006` have both been met.
 
@@ -128,36 +166,64 @@ An assembly holds no exact shapes for its parts, only a mesh of each, so it can 
 
 `swTransform` is a 4x4 **for row vectors**: the turn is in the first three rows and the offset in the last row, in metres.
 
+A component's full name is `swName`, a hyphen and `swReferenceNumber`: `part-1`. Elsewhere in the file it is followed by `@` and the assembly's name. `swHidden` and `swSuppressed` are `YES` or `NO`. A suppressed one isn't drawn or read. Follow `swModelRef` to a model and its `swFileRef` to a file to find which part it is.
+
+So with the sixteen numbers of `swTransform` as `m[0]` to `m[15]`, a point goes to x' = m[0] x + m[4] y + m[8] z + m[12], and the same for y' from m[1] and z' from m[2].
+
 ### Their meshes
 
-`FaceTessellations/Directory` has, for each component, its name (`part-1@Assembly`), an id of 8 bytes, and the name of the section its mesh is in (like `000-000-012`), with the id right before that name. In that section the component's faces run from its id to the next component's. They are laid out as in a part.
+`FaceTessellations/Directory` says which section has each component's mesh. Go through its marked strings. One that reads like `000-000-012` is the name of a section, `FaceTessellations/000-000-012`. The component is the last marked string before it with an `@` in it. The **8 bytes right before** the section name's `ff fe ff` are the component's id there.
+
+In that section, find those 8 bytes. The component's faces are from there to the first place after it that is another component's id, or to the end. They are laid out as in a part, in the part's own coordinates.
 
 ### Colours
 
-`Contents/DisplayLists` of an assembly lists the appearances each component is shown with after the component's name. One that was set in the assembly comes first. Which faces they are on isn't in the assembly. unc takes that from the part's own file when it is there, as long as both have the same number of faces, and otherwise uses the first for all of it.
+`Contents/DisplayLists` of an assembly has each component's name as a marked string, and after it, up to the next string with an `@`, the appearances it is shown with. One that was set in the assembly comes first. Which faces they are on isn't in the assembly. unc takes that from the part's own file when it is there:
+
+- if the assembly lists an appearance that the part's file doesn't have, it was set in the assembly, and covers the whole component
+- otherwise, if both have the same number of faces, face by face from the part's file
+- otherwise the first one listed, for all of it
 
 ### Mates
 
 `Contents/Config-0-MatesList` has each mate as:
 
-1. its name, the type and a number: `Concentric3`, `Coincident12`, `Distance1`, `Lock2`
-2. the names of the two components (`part-1@Assembly`)
-3. for each side, the component's placement: nine doubles of rotation, three of offset, and 1.0
-4. the mated geometry in the **assembly's** coordinates, in metres: a point, a direction, and for a cylinder its radius
+1. its name as a marked string, the type and a number: `Concentric3`, `Coincident12`, `Distance1`, `Lock2`
+2. the names of the two components as marked strings (`part-1@Assembly`)
+3. for each side, the component's placement. It starts with a byte: 1 when it is turned, 0 when it isn't
+   - turned: thirteen doubles, nine of rotation, three of offset, and 1.0
+   - not turned: only the last four, the offset and 1.0
+4. the mated geometry in the **assembly's** coordinates, in metres, as doubles: a point, a direction of length 1, and for a cylinder its radius
+
+There are other bytes between these, and where they stand varies. unc finds them so, in the bytes from one mate's name to the next one's:
+
+- the components are the first two different names with an `@`
+- a **placement** is found by trying every byte: three rows of length 1 (to 1e-9), the first square to the others, an offset under 1000, and exactly 1. The rows are the rows of the component's `swTransform`
+- a **short placement**, of a component that isn't turned, has too little in it to be known by itself. Look for a zero byte, the offset of one of the components (to 1e-6 m) and 1.0. unc doesn't look for these yet. It then has no first placement, or takes the second one for it, and so loses the mate or finds a later point and direction in place of the mated ones
+- the **geometry** is the first place after the first placement, and not inside another, with a point under 1000 and a direction of length 1 to within 1e-9
+- the double after the direction is the radius, if it is under 100 and over 0. Take 1e-9 for 0: other data there can read as a double as small as 1e-133
+
+A lock has no geometry.
 
 The type is only known from the name, so a renamed mate is passed over. So are types other than those four.
 
 Mates aren't joints. unc works out one joint for each pair of components:
 
-| Mates between two components | Joint |
-| --- | --- |
-| a lock, or two concentric ones on different axes | fastened |
-| one concentric | cylindrical |
-| the same, and a plane across the axis | revolute |
-| the same, and a plane along the axis | slider |
-| one plane | planar |
-| two planes | slider |
-| three planes | fastened |
+First gather, for the pair, the different **axes** and **planes**. Each concentric mate gives an axis, unless it is the same line as one there is (to 1e-5 m). Each coincident or distance mate gives a plane, unless it is parallel to one there is. Then:
+
+| Axes | Planes | Joint |
+| --- | --- | --- |
+| any | any, and there is a lock | fastened |
+| two or more | any | fastened |
+| one | none | cylindrical |
+| one | square to the axis | revolute |
+| one | one along the axis | slider |
+| one | more than one of those along it, or both kinds, or any other angle | fastened |
+| none | one | planar |
+| none | two | slider, along where they meet |
+| none | three or more | fastened |
+
+The joint's axis is the mate's axis or the plane's normal.
 
 Which component is fixed in place wasn't found in the file. unc holds the first one still, which is what SolidWorks does unless told otherwise.
 
@@ -184,5 +250,6 @@ SolidWorks itself draws with Y up, and its coordinates are used as they are. unc
 - the true colours of library appearances
 - which exact face a mesh's face is, other than by place
 - the `u32` right after a section's marker, and the four bytes the file starts with
+- what stands between the blocks of the display lists, and between the parts of a mate
 - configurations other than the first
 - everything about files from 2014 and before
