@@ -7,7 +7,7 @@ import { giveExact } from '../src/core/exact.js';
 import { mended } from '../src/export/facets.js';
 import { joinShapes } from '../src/export/kernel-shape.js';
 import { measureOf, moveBetween } from '../src/export/same.js';
-import { helixCurve, helixPoint, pinchedSurface, splinePoint, sweptSurface } from '../src/export/splines.js';
+import { closes, helixCurve, helixPoint, offsetSurface, pinchedSurface, splinePoint, sweptSurface } from '../src/export/splines.js';
 import { readBrepShape } from '../src/formats/freecad/brep-shape.js';
 import { massOf, sameMass } from '../src/core/mass.js';
 import { stlBox, threemfBox } from './files.js';
@@ -87,6 +87,64 @@ test('writes a rod swept, spun and offset as the solid it is', async () => {
         const back = await again(made);
         near(back.properties(all(back)).volume, 2 * Math.PI, 0.12);
     }
+});
+
+// A tube of radius 1 round z, from below 0 to above 2, as a spline that starts and
+// ends at x.
+const half = Math.SQRT1_2;
+const tube = {
+    kind: 'spline', degrees: [2, 1], turned: false,
+    knots: [[0, 0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 4], [0, 0, 1, 1]],
+    points: [[1, 0], [1, 1], [0, 1], [-1, 1], [-1, 0], [-1, -1], [0, -1], [1, -1], [1, 0]].map(([x, y], k) => [-0.5, 2.5].map((z) => [x, y, z, k % 2 ? half : 1])),
+};
+
+test('writes an offset of a surface that closes as what it comes to', async () => {
+    assert.ok(closes(tube));
+    assert.ok(!closes({ ...tube, knots: [[0, 0, 0, 1, 1, 1], tube.knots[1]], points: tube.points.slice(0, 3) }));
+    const wider = offsetSurface(tube, 0.25, 1e-5);
+    for (let t = 0; t <= 4; t += 0.05) near(Math.hypot(...splinePoint({ degree: 3, knots: wider.knots[0], points: wider.points.map((column) => column[0]) }, t).slice(0, 2)), 1.25, 1e-5);
+
+    // A rod whose two round edges start away from where the tube does.
+    const design = await unc.open(new Blob([stlBox([1, 1, 1])]), { name: 'box.stl' });
+    const shape = cylinder();
+    const ring = (z) => ({ kind: 'ellipse', centre: [0, 0, z], major: [0, 1.25, 0], minor: [-1.25, 0, 0] });
+    shape.vertices = [[0, 1.25, 0], [0, 1.25, 2]];
+    shape.edges.forEach((edge, k) => { edge.curve = ring(k * 2); });
+    shape.shells[0].faces[2].surface = { kind: 'offset', under: tube, distance: 0.25 };
+    const made = await design.export([{ name: 'Rod', bodies: [giveExact({ name: 'Rod', triangles: drum() }, async () => shape)] }], 'step');
+    assert.deepEqual(made.flat, []);
+    assert.doesNotMatch(await made.blob.text(), /OFFSET_SURFACE/);
+    const back = await again(made);
+    near(back.properties(all(back)).volume, 2 * Math.PI * 1.25 ** 2, 0.15);
+});
+
+test('writes a ball with a hole in its side as more than the hole', async () => {
+    const design = await unc.open(new Blob([stlBox([1, 1, 1])]), { name: 'box.stl' });
+    // Cut flat at 0.6 along x, where it is 0.8 across.
+    const cut = { kind: 'ellipse', centre: [0.6, 0, 0], major: [0, 0.8, 0], minor: [0, 0, 0.8] };
+    const shape = {
+        vertices: [[0.6, 0.8, 0]],
+        edges: [{ a: 0, b: 0, from: 0, to: 2 * Math.PI, curve: cut }],
+        shells: [{ lump: 0, faces: [
+            { reversed: false, surface: { kind: 'plane', point: [0.6, 0, 0], normal: [1, 0, 0] }, loops: [[{ edge: 0, backwards: false }]] },
+            { reversed: false, surface: { kind: 'sphere', centre: [0, 0, 0], radius: 1 }, loops: [[{ edge: 0, backwards: true }]] },
+        ] }],
+    };
+    const made = await design.export([{ name: 'Ball', bodies: [giveExact({ name: 'Ball', triangles: drum() }, async () => shape)] }], 'step');
+    assert.deepEqual(made.flat, []);
+    const back = await again(made);
+    near(back.properties(all(back)).volume, (4 * Math.PI) / 3 - (Math.PI * 0.4 ** 2 * 2.6) / 3, 0.1);
+});
+
+test('says how closely each part fits, where its file does', async () => {
+    const design = await unc.open(new Blob([stlBox([1, 1, 1])]), { name: 'box.stl' });
+    const rod = (name, loose) => ({ name, bodies: [giveExact({ name, triangles: drum() }, async () => ({ ...cylinder(), ...(loose ? { loose } : {}) }))] });
+    const stated = async (parts) => [...(await (await design.export(parts, 'step')).blob.text()).matchAll(/LENGTH_MEASURE\(([^)]*)\)/g)].map((found) => Number(found[1]));
+    assert.deepEqual(await stated([rod('Rod')]), [0.001]);
+    // A little over what the file says, in millimetres.
+    const [whole, part] = await stated([rod('Rod', 0.01)]);
+    assert.equal(whole, 0.001);
+    near(part, 0.105, 0.006);
 });
 
 // Where a spline surface of weighted points is at the start of both ways round.

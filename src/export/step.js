@@ -5,7 +5,7 @@
 
 import { facets } from './facets.js';
 import { measureOf, moveBetween } from './same.js';
-import { around, helixCurve, helixPoint, helixSurface, ovalSurface, pinchedSurface, splinePoint, sweptSurface } from './splines.js';
+import { around, closes, helixCurve, helixPoint, helixSurface, offsetSurface, ovalSurface, pinchedSurface, splinePoint, sweptSurface } from './splines.js';
 import { cross, dot, length, scale as scaled, sub, unit } from '../core/vectors.js';
 
 // Lengths are in centimetres here, and in millimetres in the file.
@@ -47,8 +47,18 @@ export async function writeStep(parts, { name = 'Design', date = new Date(), onB
     const mm = add('(LENGTH_UNIT()NAMED_UNIT(*)SI_UNIT(.MILLI.,.METRE.))');
     const radian = add('(NAMED_UNIT(*)PLANE_ANGLE_UNIT()SI_UNIT($,.RADIAN.))');
     const steradian = add('(NAMED_UNIT(*)SI_UNIT($,.STERADIAN.)SOLID_ANGLE_UNIT())');
-    const near = add(`UNCERTAINTY_MEASURE_WITH_UNIT(LENGTH_MEASURE(${real(NEAR)}),${mm},'distance_accuracy_value','')`);
-    const context = add(`(GEOMETRIC_REPRESENTATION_CONTEXT(3)GLOBAL_UNCERTAINTY_ASSIGNED_CONTEXT((${near}))GLOBAL_UNIT_ASSIGNED_CONTEXT((${mm},${radian},${steradian}))REPRESENTATION_CONTEXT('',''))`);
+    // What a part's lengths are in, and how closely its edges and faces meet: a
+    // reader takes edges further off than that for a mistake.
+    const contexts = new Map();
+    const contextOf = (loose = 0) => {
+        const off = Math.max(NEAR, Number((loose * MM * 1.05).toPrecision(2)));
+        if (!contexts.has(off)) {
+            const near = add(`UNCERTAINTY_MEASURE_WITH_UNIT(LENGTH_MEASURE(${real(off)}),${mm},'distance_accuracy_value','')`);
+            contexts.set(off, add(`(GEOMETRIC_REPRESENTATION_CONTEXT(3)GLOBAL_UNCERTAINTY_ASSIGNED_CONTEXT((${near}))GLOBAL_UNIT_ASSIGNED_CONTEXT((${mm},${radian},${steradian}))REPRESENTATION_CONTEXT('',''))`));
+        }
+        return contexts.get(off);
+    };
+    const context = contextOf();
 
     const g = geometry(add);
     const origin = g.axes([0, 0, 0], [0, 0, 1], [1, 0, 0]);
@@ -67,12 +77,12 @@ export async function writeStep(parts, { name = 'Design', date = new Date(), onB
 
     // A product, with its shape made of `items`.
     const products = [];
-    const product = (label, kind, items) => {
+    const product = (label, kind, items, loose = 0) => {
         const one = add(`PRODUCT(${text(label)},${text(label)},'',(${productContext}))`);
         products.push(one);
         const definition = add(`PRODUCT_DEFINITION('design','',${add(`PRODUCT_DEFINITION_FORMATION('','',${one})`)},${designContext})`);
         const shape = add(`PRODUCT_DEFINITION_SHAPE('','',${definition})`);
-        const representation = add(`${kind}(${text(label)},${list([origin, ...items])},${context})`);
+        const representation = add(`${kind}(${text(label)},${list([origin, ...items])},${contextOf(loose)})`);
         add(`SHAPE_DEFINITION_REPRESENTATION(${shape},${representation})`);
         return { definition, representation };
     };
@@ -91,10 +101,11 @@ export async function writeStep(parts, { name = 'Design', date = new Date(), onB
     const shellsOf = (body) => {
         const found = body.shape && exactly(body.shape);
         const shells = found || g.flat(facets(body.triangles));
+        const loose = (found && body.shape.loose) || 0;
         // Only the file has it now.
         body.shape = null;
         flush();
-        return { ...shells, flat: !found };
+        return { ...shells, flat: !found, loose };
     };
     // The solids and sheets of a body with those shells. Parts that are the same
     // but for their names or colours have shells between them, and no more: a
@@ -135,7 +146,7 @@ export async function writeStep(parts, { name = 'Design', date = new Date(), onB
             const items = one.forms.map((form, k) => itemsOf(form, part.bodies[k]));
             const [solids, sheets] = [items.flatMap((item) => item.solids), items.flatMap((item) => item.sheets)];
             const kind = !sheets.length ? 'ADVANCED_BREP_SHAPE_REPRESENTATION' : solids.length ? 'SHAPE_REPRESENTATION' : 'MANIFOLD_SURFACE_SHAPE_REPRESENTATION';
-            one.products.set(key, solids.length || sheets.length ? product(part.name, kind, [...solids, ...sheets]) : null);
+            one.products.set(key, solids.length || sheets.length ? product(part.name, kind, [...solids, ...sheets], Math.max(...one.forms.map((form) => form.loose))) : null);
         }
         const made = one.products.get(key);
         if (made) uses.push({ name: part.name, made, move });
@@ -166,6 +177,8 @@ function geometry(put) {
     // How many decimals say something, of a place in millimetres and of a part
     // of a direction. Meshes are only right to about seven digits.
     let digits = EXACT;
+    // How closely what is being written has to fit, in centimetres.
+    let fits = NEAR / MM;
     const short = (x, most) => real(Number(x.toFixed(most)));
     const add = (entity) => {
         if (!known.has(entity)) known.set(entity, put(entity));
@@ -236,7 +249,7 @@ function geometry(put) {
 
     // A surface, and whether its normal is the other way from the one the
     // file it comes from gives it.
-    const surfaceOf = (surface, rings) => {
+    const surfaceOf = (surface, rings, reversed = false) => {
         const { kind } = surface;
         if (kind === 'plane') return [add(`PLANE('',${axes(surface.point, surface.normal)})`), false];
         if (kind === 'cone') {
@@ -248,7 +261,7 @@ function geometry(put) {
             if (Math.abs(slope) < 1e-12) return [add(`CYLINDRICAL_SURFACE('',${axes(centre, axis, major)},${radius})`), inside];
             return [add(`CONICAL_SURFACE('',${axes(centre, slope < 0 ? scaled(axis, -1) : axis, major)},${radius},${real(Math.atan(Math.abs(slope)))})`), inside];
         }
-        if (kind === 'sphere') return [add(`SPHERICAL_SURFACE('',${axes(surface.centre, [0, 0, 1], [1, 0, 0])},${real(Math.abs(surface.radius) * MM)})`), surface.radius < 0];
+        if (kind === 'sphere') return [add(`SPHERICAL_SURFACE('',${axes(surface.centre, ballAxis(surface, rings(), reversed), [1, 0, 0])},${real(Math.abs(surface.radius) * MM)})`), surface.radius < 0];
         if (kind === 'torus') {
             const { centre, axis, major, minor } = surface;
             // One whose tube reaches its axis crosses itself there, and is
@@ -260,6 +273,13 @@ function geometry(put) {
         if (kind === 'swept' && surface.curve.kind === 'spline') return [splineSurface(sweptSurface(surface, rings().flat())), Boolean(surface.turned)];
         if (kind === 'swept') return [add(`SURFACE_OF_LINEAR_EXTRUSION('',${wholeCurve(surface.curve)},${vector(surface.along)})`), Boolean(surface.turned)];
         if (kind === 'spun') return [add(`SURFACE_OF_REVOLUTION('',${wholeCurve(surface.curve)},${add(`AXIS1_PLACEMENT('',${point(surface.point)},${direction(surface.axis)})`)})`), Boolean(surface.turned)];
+        // Readers lose their way on an offset of a surface that comes back to
+        // its start, where the face crosses that: some give up on the faces
+        // after it too. It is written as what it comes to.
+        if (kind === 'offset' && surface.under.kind === 'spline' && closes(surface.under)) {
+            const { under } = surface;
+            return [splineSurface(offsetSurface(under, under.turned ? -surface.distance : surface.distance, fits / 2)), under.turned];
+        }
         if (kind === 'offset') {
             const [under, other] = surfaceOf(surface.under, rings);
             return [add(`OFFSET_SURFACE('',${under},${real(surface.distance * (other ? -1 : 1) * MM)},.F.)`), other];
@@ -296,6 +316,7 @@ function geometry(put) {
         exact(shape) {
             known.clear();
             digits = EXACT;
+            fits = Math.max(NEAR / MM, shape.loose || 0);
             if (shape.edges.some((edge) => !edge.curve) || shape.shells.some((shell) => shell.faces.some((face) => !face.surface))) throw new Error('part of its shape is unknown');
             const vertices = shape.vertices.map(vertex);
             // An edge that is only a point, as at a cone's tip, isn't one here.
@@ -306,7 +327,7 @@ function geometry(put) {
                 const used = new Map();
                 const faces = shell.faces.map((face) => {
                     const rings = () => face.loops.map((loop) => loop.flatMap(({ edge, backwards }) => walk(shape, shape.edges[edge], backwards)));
-                    const [surface, other] = surfaceOf(face.surface, rings);
+                    const [surface, other] = surfaceOf(face.surface, rings, face.reversed);
                     const against = other === 'against' ? true : other === 'along' ? false : face.reversed !== other;
                     const bounds = face.loops.map((loop) => {
                         const drawn = loop.filter(({ edge }) => edges[edge]);
@@ -354,6 +375,25 @@ const onSurface = ({ centre, axis, major, minor, radius, kind }) => {
     const out = unit(cross(n, Math.abs(n[0]) < 0.9 ? [1, 0, 0] : [0, 1, 0]));
     return centre.map((v, k) => v + out[k] * (Math.abs(major) + Math.abs(minor)));
 };
+
+// Which way a ball's axis goes. A reader takes a loop that doesn't go round the
+// axis as the outside of a face, so a ball with only holes in it has its axis
+// through one of them.
+function ballAxis({ centre, radius }, rings, reversed) {
+    const holes = rings.map((ring) => {
+        const from = ring[0];
+        let turn = [0, 0, 0];
+        let middle = [0, 0, 0];
+        ring.forEach((p, k) => {
+            const about = cross(sub(p, from), sub(ring[(k + 1) % ring.length], from));
+            turn = turn.map((v, j) => v + about[j]);
+            middle = middle.map((v, j) => v + (p[j] - centre[j]) / ring.length);
+        });
+        const out = (reversed !== radius < 0 ? -1 : 1) * dot(turn, middle);
+        return out < -1e-9 * length(turn) * Math.abs(radius) ? turn : null;
+    });
+    return holes.length && holes.every(Boolean) ? holes[0] : [0, 0, 1];
+}
 
 // Points along an edge, all but its last, in the way a loop takes it.
 function walk({ vertices }, { a, b, curve, from, to }, backwards) {

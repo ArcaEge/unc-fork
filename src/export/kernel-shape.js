@@ -12,7 +12,8 @@
 // under, distance }. Such a curve is the whole of it, a line then as its `point`
 // and `direction`.
 //
-// A curve or surface that can't be told is null.
+// A curve or surface that can't be told is null. `loose`, if there, is how far
+// edges can be from the faces beside them.
 
 export function kernelShape(numbers, matrix = null) {
     let at = 0;
@@ -80,7 +81,9 @@ export function kernelShape(numbers, matrix = null) {
         const lump = next();
         return { lump, faces: many(() => ({ reversed: Boolean(next()), surface: surface(), loops: many(() => many(() => ({ edge: next(), backwards: Boolean(next()) }))) })) };
     });
-    return { vertices, edges, shells };
+    // Some also say how far edges can be from the faces beside them.
+    const loose = at < numbers.length ? next() * scale : 0;
+    return { vertices, edges, shells, ...(loose ? { loose } : {}) };
 }
 
 // Several bodies' shapes as one, where a file draws them as one.
@@ -96,5 +99,7 @@ export function joinShapes(shapes) {
             lumps = Math.max(lumps, shell.lump + l + 1);
         }
     }
+    const loose = Math.max(...shapes.map((shape) => shape.loose || 0));
+    if (loose > 0) whole.loose = loose;
     return whole;
 }
