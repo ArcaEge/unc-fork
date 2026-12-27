@@ -332,3 +332,16 @@ export function parasolidBox(size, { form = 'text', schema, version = null, colo
     const lines = written ? text(`${new TextDecoder().decode(transmit).replace(/.{80}/g, '$&\n')}\n`) : transmit;
     return joined([text(`**PART1;\nAPPL=A made-up program;\nDATE=2026-01-02;\nSITE=unknown;\n**PART2;\n**END_OF_HEADER${'*'.repeat(65)}\n`), lines]);
 }
+
+const numbersOf = (kind, values) => new Uint8Array(kind.from(values).buffer);
+
+// A SolidWorks assembly's list of mates. Each has two sides, a component's name,
+// where it is and, when it is turned, the rows of how: `turn`. Then what is mated,
+// a point and a direction.
+export function mateList(mates) {
+    const marked = (text) => joined([new Uint8Array([0xff, 0xfe, 0xff, text.length]), numbersOf(Uint16Array, [...text].map((c) => c.charCodeAt(0)))]);
+    const side = ({ name, turn = null, offset }) => [marked(`${name}@Assem1`), new Uint8Array(8), new Uint8Array([turn ? 1 : 0]), numbersOf(Float64Array, [...(turn || []), ...offset, 1])];
+    return joined(mates.flatMap(({ name, a, b, point, direction, radius = 0 }) => [
+        marked(name), new Uint8Array(30), ...side(a), new Uint8Array(40), numbersOf(Float64Array, [...point, ...direction, radius]), new Uint8Array(40), ...side(b), new Uint8Array(60),
+    ]));
+}

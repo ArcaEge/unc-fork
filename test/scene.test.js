@@ -71,6 +71,17 @@ test('a path that runs past the end of the scene is left alone', () => {
     assert.deepEqual(xs(scene(cut).filter((component) => component.bodies.length)), { 21: 1 });
 });
 
+test("a mesh is read when only a text's record writes out its vertex format", () => {
+    const line = Float32Array.of(1, 2, 0, 4, 6, 0);
+    const text = [...wide('FTextNode'), ...none(9), ...wide('VertexFormat'), ...wide('Plain'), ...u32(1, 2, 0, 0, 0, 0, 0), ...none(20)];
+    // A line strip, with its format by name alone, then where its points are.
+    const curve = [...wide('SketchCurve'), ...none(9), ...wide('OgsSimpleMesh'), ...none(24), ...u32(3), ...none(3), ...wide('VertexFormat'), ...wide('Plain'), ...u32(0, 0, 0, line.byteLength), ...none(9)];
+    const drawn = (before) => readScene(new Uint8Array([...before, ...curve, ...wide('Sketch3D'), ...none(20)]), new Uint8Array(line.buffer))[0].sketches.map(({ lines }) => lines && [...lines]);
+    assert.deepEqual(drawn(text), [[...line]]);
+    // (Nor does it stop at one that no record writes out.)
+    assert.deepEqual(drawn([]), [null]);
+});
+
 test('a linked design goes where the occurrence whose record names it is', async () => {
     const GUID = '12345678-1234-4234-8234-123456789012';
     const record = (id, name) => {

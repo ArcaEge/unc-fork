@@ -190,7 +190,7 @@ In that section, find those 8 bytes. The component's faces are from there to the
 
 1. its name as a marked string, the type and a number: `Concentric3`, `Coincident12`, `Distance1`, `Lock2`
 2. the names of the two components as marked strings (`part-1@Assembly`)
-3. for each side, the component's placement. It starts with a byte: 1 when it is turned, 0 when it isn't
+3. for each side, the component's placement, right after its name: eight bytes, then a byte that is 1 when the component is turned and 0 when it isn't, then
    - turned: thirteen doubles, nine of rotation, three of offset, and 1.0
    - not turned: only the last four, the offset and 1.0
 4. the mated geometry in the **assembly's** coordinates, in metres, as doubles: a point, a direction of length 1, and for a cylinder its radius
@@ -199,7 +199,7 @@ There are other bytes between these, and where they stand varies. unc finds them
 
 - the components are the first two different names with an `@`
 - a **placement** is found by trying every byte: three rows of length 1 (to 1e-9), the first square to the others, an offset under 1000, and exactly 1. The rows are the rows of the component's `swTransform`
-- a **short placement**, of a component that isn't turned, has too little in it to be known by itself. Look for a zero byte, the offset of one of the components (to 1e-6 m) and 1.0. unc doesn't look for these yet. It then has no first placement, or takes the second one for it, and so loses the mate or finds a later point and direction in place of the mated ones
+- a **short placement**, of a component that isn't turned, has too little in it to be searched for. It is read where it should be, nine bytes past the end of the name of either component, if the byte before it is 0, the offset is under 1000 and 1.0 follows. Without these a mate between components that aren't turned is lost, or gets some later point and direction
 - the **geometry** is the first place after the first placement, and not inside another, with a point under 1000 and a direction of length 1 to within 1e-9
 - the double after the direction is the radius, if it is under 100 and over 0. Take 1e-9 for 0: other data there can read as a double as small as 1e-133
 

@@ -254,7 +254,7 @@ A plane is drawn as a triangle mesh and an outline, both after `WorkGeometryClie
 
 The first time an id appears in the file, the format is written out there. Everything later with the same format has the id alone. The `u32` at `q + 4` tells them apart: it is the first element's type, or zero where nothing is written out.
 
-**That first time isn't always in an `OgsSimpleMesh`.** Text and glyphs have `VertexFormat` labels of their own, laid out the same from the label on, and a mesh further on can depend on one. So go through every `VertexFormat` label in the file, whatever it is in. Outside a mesh record, take it as written out only when the `u32` at `q` is 1 to 16 and the one at `q + 4` is 1 to 3. A reader that only looks in mesh records draws most files whole, and in others loses many sketch curves and construction planes with no error. (unc looks only there for now.)
+**That first time isn't always in an `OgsSimpleMesh`.** Text and glyphs have `VertexFormat` labels of their own, laid out the same from the label on, and a mesh further on can depend on one. So go through every `VertexFormat` label in the file, whatever it is in. Outside a mesh record, take it as written out only when the `u32` at `q` is 1 to 16 and the one at `q + 4` is 1 to 3. A reader that only looks in mesh records draws most files whole, and in others loses many sketch curves and construction planes with no error.
 
 Where it is written out:
 

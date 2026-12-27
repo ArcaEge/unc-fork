@@ -31,6 +31,7 @@ const END = 'WorldSerializerEndMark';
 // switched: a mask of where it is shown, zero when hidden.
 const VISIBILITY = 'VisibilityAttribute';
 const MESH = 'OgsSimpleMesh';
+const FORMAT = 'VertexFormat';
 // A node's placement: a 4x4 float matrix, column by column, 5 bytes after
 // the label. The last one before a "Sketch3D" places that sketch's plane;
 // its curves are written in the sketch's own 2D coordinates.
@@ -74,6 +75,39 @@ function nextString(view, from, span) {
     return null;
 }
 
+// The elements of a vertex format written out at `at`: how many floats a vertex
+// is, where its normal is, and where they end. Null when there are too many.
+function readFormat(view, at) {
+    const count = view.getUint32(at, true);
+    if (count > 16) return null;
+    let stride = 0;
+    let normal = -1;
+    for (let k = 0; k < count; k++) {
+        const type = view.getUint32(at + 4 + k * 24, true);
+        const semantic = view.getUint32(at + 8 + k * 24, true);
+        const offset = view.getUint32(at + 12 + k * 24, true);
+        stride = Math.max(stride, offset + type + 1);
+        if (semantic === 1) normal = offset;
+    }
+    return { stride, normal, end: at + 4 + count * 24 };
+}
+
+// Text and glyphs have vertex formats too, in records of their own that aren't
+// read. One can be the first to use a format, which is then written out only
+// there, so they are looked at for the meshes after them. `at` is where the
+// label "VertexFormat" ends. Where a format is written out its first element
+// is the position, two or three floats, and says so with their number less one.
+function learnFormat(view, at, formats) {
+    if (at + 4 > view.byteLength) return;
+    const id = readString(view, at);
+    if (!id || formats.has(id.text) || id.end + 8 > view.byteLength) return;
+    const count = view.getUint32(id.end, true);
+    const first = view.getUint32(id.end + 4, true);
+    if (count < 1 || count > 16 || first < 1 || first > 3 || id.end + 4 + count * 24 > view.byteLength) return;
+    const { stride, normal } = readFormat(view, id.end);
+    formats.set(id.text, { stride, normal });
+}
+
 // One mesh record: its primitive type, then a vertex format (written out in
 // full the first time an id appears, by reference after that), the vertex
 // range in the stream, and, behind a flag byte, the index range. Every mesh
@@ -81,25 +115,16 @@ function nextString(view, from, span) {
 // only wanted meshes are decoded.
 function readMesh(view, at, formats, stream, wanted) {
     const primitive = view.getUint32(at + 24, true);
-    const formatLabel = readString(view, at + 31, 'VertexFormat');
+    const formatLabel = readString(view, at + 31, FORMAT);
     if (!formatLabel) return null;
     const id = readString(view, formatLabel.end);
     if (!id) return null;
     let q = id.end;
     if (view.getUint32(q + 4, true) !== 0) {
-        const count = view.getUint32(q, true);
-        if (count > 16) return null;
-        let stride = 0;
-        let normal = -1;
-        for (let k = 0; k < count; k++) {
-            const type = view.getUint32(q + 4 + k * 24, true);
-            const semantic = view.getUint32(q + 8 + k * 24, true);
-            const offset = view.getUint32(q + 12 + k * 24, true);
-            stride = Math.max(stride, offset + type + 1);
-            if (semantic === 1) normal = offset;
-        }
-        formats.set(id.text, { stride, normal });
-        q += 4 + count * 24;
+        const written = readFormat(view, q);
+        if (!written) return null;
+        formats.set(id.text, { stride: written.stride, normal: written.normal });
+        q = written.end;
     }
     const format = formats.get(id.text);
     if (!format || !wanted) return null;
@@ -467,7 +492,7 @@ export function* sceneIn(world, stream, packed = null) {
         faces = []; faceNormals = []; edges = []; faceAppearances = []; curves = [];
     };
 
-    const labels = findLabels(world, new Set([...ROLES, ...CLOSERS, MESH, 'VertexFormat', APPEARANCE, MATERIAL, TRANSFORM, VISIBILITY, WORLD, INSTANCE, PLANE_NAME, ...ORIGIN_NAMES]));
+    const labels = findLabels(world, new Set([...ROLES, ...CLOSERS, MESH, FORMAT, APPEARANCE, MATERIAL, TRANSFORM, VISIBILITY, WORLD, INSTANCE, PLANE_NAME, ...ORIGIN_NAMES]));
     yield 0.2;
     const { repeated, own } = repeatedWorlds(world, view, labels);
     yield 0.3;
@@ -494,6 +519,10 @@ export function* sceneIn(world, stream, packed = null) {
         }
         if (ORIGIN_NAMES.has(label)) {
             work = { fill: [], outline: [] };
+            continue;
+        }
+        if (label === FORMAT) {
+            learnFormat(view, end, formats);
             continue;
         }
         if (label === TRANSFORM) {
