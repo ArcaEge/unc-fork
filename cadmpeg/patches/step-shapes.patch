@@ -1,0 +1,34 @@
+diff --git a/crates/cadmpeg-codec-step/src/export.rs b/crates/cadmpeg-codec-step/src/export.rs
+index 65069dc..0701637 100644
+--- a/crates/cadmpeg-codec-step/src/export.rs
++++ b/crates/cadmpeg-codec-step/src/export.rs
+@@ -2022,6 +2022,11 @@ impl<'a> Builder<'a> {
+             };
+             let body = display.body(*face_id);
+             let own = look.on == AsRef::<Identity>::as_ref(*face_id);
++            // A color of the whole body is styled once, on the body: OpenCascade
++            // passes over those of faces in an assembly.
++            if !own && body.is_some_and(|body| self.body_item_refs.contains_key(body.as_str())) {
++                continue;
++            }
+             if own || body.is_some_and(|body| styled_bodies.insert(body)) {
+                 self.note_written_look(&display, look);
+             }
+diff --git a/crates/cadmpeg-codec-step/src/export/sphere_frame.rs b/crates/cadmpeg-codec-step/src/export/sphere_frame.rs
+index 92b8726..7ffc215 100644
+--- a/crates/cadmpeg-codec-step/src/export/sphere_frame.rs
++++ b/crates/cadmpeg-codec-step/src/export/sphere_frame.rs
+@@ -86,8 +86,13 @@ fn latitude_rim<'t>(
+ ) -> Option<&'t CircleCurve> {
+     let linear = tables.ir.tolerances.linear.get();
+     let mut rim: Option<&CircleCurve> = None;
++    let mut taken: FastSet<&str> = FastSet::default();
+     for coedge in tables.loops.get(bound.as_str())?.coedges() {
+         let coedge = tables.coedges.get(coedge.as_str())?;
++        // An edge taken there and back is the seam of a whole ball, not a rim.
++        if !taken.insert(coedge.edge.as_str()) {
++            return None;
++        }
+         if !coedge.pcurves.is_empty() {
+             return None;
+         }

@@ -95,7 +95,8 @@ function settingsOf(step, kind) {
     const has = (pattern) => roles.some((role) => pattern.test(role));
     const distances = step.parameters.filter((parameter) => parameter.role === 'AlongDistance');
     const out = [];
-    if (kind === 'extrude' || distances.length) {
+    // How far off a construction plane is has the same role.
+    if (kind === 'extrude' || (distances.length && kind !== 'plane')) {
         out.push(['Type', has(/WallThickness/) ? 'Thin' : 'Solid']);
         out.push(['Start', has(/^ProfileOffset$/) ? 'Offset' : 'Profile Plane']);
         if (distances.length > 1) {

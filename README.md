@@ -21,14 +21,17 @@ for (const component of design.components) {
 
 | Files | What comes out |
 | --- | --- |
-| Fusion `.f3d` `.f3z` | bodies, components, sketches, timeline, rollback |
+| Fusion `.f3d` `.f3z` | bodies, components, sketches, timeline, rollback, joints |
 | FreeCAD `.FCStd` | bodies, sketches, features, rollback, joints |
-| SolidWorks `.SLDPRT` `.SLDASM` `.SLDDRW` | bodies, assemblies, mates, features, rollback; a drawing's saved picture |
+| SolidWorks `.SLDPRT` `.SLDASM` `.SLDDRW` | bodies, assemblies, mates, sketches, features, rollback; a drawing's saved picture |
 | STEP, IGES, BREP | bodies and the assembly tree |
 | Parasolid `.x_t` `.x_b` | bodies and the assembly tree |
+| Inventor, CATIA, NX, Creo, Solid Edge, Rhino, Alibre Design, IronCAD, Shapr3D, SolidCraft, ACIS, eDrawings, OpenUSD and others, through [cadmpeg](https://github.com/cadmpeg/cadmpeg) | bodies and the assembly tree, as far as cadmpeg reads each ([which](docs/formats.md#other-cad-programs-through-cadmpeg)) |
 | STL, 3MF, OBJ, PLY, glTF `.glb` | meshes, with colours where there are any |
 | DXF, G-code | outlines and toolpaths |
 | `.zip` | the files in it, each opened by its own reader |
+
+Bodies of any of them can be saved as STEP, IGES, Parasolid, SolidWorks, Fusion, FreeCAD, Rhino, SolidCraft, OpenUSD, 3MF or STL.
 
 Every kind of file is a plugin in its own folder, and you can add your own.
 

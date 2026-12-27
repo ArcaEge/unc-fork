@@ -40,7 +40,7 @@ function readLocations(tokens, count) {
 // One 3D curve, as a function of its parameter (and its natural range for
 // the closed ones), or null for a kind this reader doesn't evaluate. `exact`
 // gives the run of it from one parameter to another as { curve, from, to,
-// ends }, the curve as export/step.js takes one, and `whole` all of it.
+// ends }, the curve as export/solids.js takes one, and `whole` all of it.
 function readCurve(tokens) {
     const type = tokens.num();
     const axis = () => ({ p: tokens.nums(3), n: tokens.nums(3), x: tokens.nums(3), y: tokens.nums(3) });
@@ -125,7 +125,7 @@ function readCurve(tokens) {
     }
 }
 
-// A curve with the whole of it as export/step.js takes one.
+// A curve with the whole of it as export/solids.js takes one.
 const known = (curve, whole) => ({ ...curve, whole, exact: (from, to) => ({ curve: whole, from, to, ends: [curve.point(from), curve.point(to)] }) });
 const oval = (a, r, s) => ({ kind: 'ellipse', centre: a.p, major: a.x.map((v) => v * r), minor: a.y.map((v) => v * s) });
 const bent = (curve, middle) => ({ ...curve, exact: (from, to) => {

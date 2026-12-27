@@ -1,5 +1,7 @@
 // The named, deflated sections a SolidWorks file is made of.
 
+import { unescape } from '../../core/names.js';
+
 const MARKER = [0x14, 0x00, 0x06, 0x00, 0x08, 0x00];
 // Names are saved with each byte's two halves swapped.
 const swap = (byte) => ((byte << 4) | (byte >> 4)) & 0xff;

@@ -1,0 +1,456 @@
+diff --git a/crates/cadmpeg-codec-freecad/src/writer/synthesis.rs b/crates/cadmpeg-codec-freecad/src/writer/synthesis.rs
+index eba5aa1..e7e2f9e 100644
+--- a/crates/cadmpeg-codec-freecad/src/writer/synthesis.rs
++++ b/crates/cadmpeg-codec-freecad/src/writer/synthesis.rs
+@@ -185,7 +185,7 @@ fn synthesize(ctx: &DecodeContext<'_>, input: EncodeInput<'_>) -> Result<Synthes
+         Some((complete, losses)) => (Cow::Owned(complete), losses),
+         None => (present, Vec::new()),
+     };
+-    let mut first_refused = losses.first().map(|loss| loss.message.clone());
++    let first_refused = losses.first().map(|loss| loss.message.clone());
+     let mut builder = FcstdDocumentBuilder::new("Model");
+     let mut held = BTreeSet::new();
+     let mut bodies = BTreeMap::new();
+@@ -198,14 +198,12 @@ fn synthesize(ctx: &DecodeContext<'_>, input: EncodeInput<'_>) -> Result<Synthes
+         let written = match super::topology::body(&topology, &complete, body) {
+             Ok(result) => result,
+             Err(error) => {
+-                dropped(&mut losses, body.id.as_str(), &error.to_string());
+-                first_refused.get_or_insert_with(|| format!("{}: {error}", body.id));
+-                continue;
++                return Err(CodecError::NotImplemented(format!("{}: {error}", body.id)));
+             }
+         };
+-        for member in &written.omitted {
+-            dropped(&mut losses, &member.id, &member.reason.to_string());
+-            first_refused.get_or_insert_with(|| format!("{}: {}", member.id, member.reason));
++        // (A body without one of its faces is no use to anyone.)
++        if let Some(member) = written.omitted.first() {
++            return Err(CodecError::NotImplemented(format!("{}: {}", member.id, member.reason)));
+         }
+         held.extend(written.held);
+         let name = format!("Body{index}");
+diff --git a/crates/cadmpeg-codec-freecad/src/writer/topology.rs b/crates/cadmpeg-codec-freecad/src/writer/topology.rs
+index 8e5c608..72b98f8 100644
+--- a/crates/cadmpeg-codec-freecad/src/writer/topology.rs
++++ b/crates/cadmpeg-codec-freecad/src/writer/topology.rs
+@@ -8,6 +8,7 @@ use crate::topology_transfer::occt_parabola_range;
+ use cadmpeg_core::CodecError;
+ use cadmpeg_ir::document::CadIr;
+ use cadmpeg_ir::geometry::analytic::unsigned::UnsignedChart;
++use cadmpeg_ir::geometry::pcurve::PcurveGeometry;
+ use cadmpeg_ir::geometry::{SolvedCurveGeometry, SolvedSurfaceGeometry};
+ use cadmpeg_ir::math::Vector3;
+ use cadmpeg_ir::topology::{Body, BodyKind, Face, LoopBoundary, Sense};
+@@ -23,6 +24,7 @@ pub(super) struct Index<'a> {
+     surfaces_by_id: BTreeMap<&'a str, usize>,
+     loops_by_id: BTreeMap<&'a str, usize>,
+     coedges_by_id: BTreeMap<&'a str, usize>,
++    pcurves_by_id: BTreeMap<&'a str, usize>,
+     faces: BTreeMap<&'a str, Vec<usize>>,
+     regions: BTreeMap<&'a str, Vec<usize>>,
+ }
+@@ -42,11 +44,66 @@ struct Shapes<'a> {
+     held: Vec<String>,
+     curves: Vec<String>,
+     surfaces: Vec<String>,
++    curves_2d: Vec<String>,
++    /// By edge record, its curves in the parameters of its faces' surfaces.
++    on_surfaces: BTreeMap<usize, Vec<OnSurface>>,
+     omitted: Vec<OmittedMember>,
+     /// The region being added lacks a face.
+     open: bool,
+ }
+ 
++/// An edge's curve in the parameters of a surface, by whether the face takes
++/// the edge forwards or backwards: a seam is taken both ways.
++struct OnSurface {
++    surface: usize,
++    curves: [Option<usize>; 2],
++    range: [f64; 2],
++}
++
++/// A coedge's curve in the parameters that the text B-rep gives its surface.
++struct Image {
++    degree: u32,
++    knots: Vec<f64>,
++    points: Vec<[f64; 2]>,
++}
++
++impl Image {
++    fn text(&self) -> Result<String, CodecError> {
++        let (Some(&first), Some(&last)) = (self.knots.first(), self.knots.last()) else {
++            return Err(unsupported("BREP text"));
++        };
++        let (Some(&start), Some(&end)) = (self.points.first(), self.points.last()) else {
++            return Err(unsupported("BREP text"));
++        };
++        // A straight one at the speed of its parameter is a line.
++        let run = [end[0] - start[0], end[1] - start[1]];
++        let length = run[0].hypot(run[1]);
++        let span = last - first;
++        let straight = self.points.iter().all(|point| {
++            let [u, v] = [point[0] - start[0], point[1] - start[1]];
++            ((u * run[1] - v * run[0]) / length).abs() <= 1e-9
++        });
++        if straight && (length - span).abs() <= 1e-7 * span {
++            let way = [run[0] / length, run[1] / length];
++            return Ok(format!(
++                "1 {} {} {} {}\n",
++                start[0] - way[0] * first,
++                start[1] - way[1] * first,
++                way[0],
++                way[1]
++            ));
++        }
++        let (knots, count) = knots(&self.knots);
++        let mut text = format!("7 0 0 {} {} {count}\n", self.degree, self.points.len());
++        for [u, v] in &self.points {
++            write!(text, "{u} {v} ").map_err(|_| unsupported("BREP text"))?;
++        }
++        text.push_str(&knots);
++        text.push('\n');
++        Ok(text)
++    }
++}
++
+ /// A face, or another member of a shell, that the text B-rep of its body
+ /// leaves out.
+ pub(super) struct OmittedMember {
+@@ -82,6 +139,7 @@ impl Shapes<'_> {
+     fn whole_face(&mut self, ir: &CadIr, face: &Face) -> Result<(usize, Sense), CodecError> {
+         let (records, held) = (self.records.len(), self.held.len());
+         let (curves, surfaces) = (self.curves.len(), self.surfaces.len());
++        let curves_2d = self.curves_2d.len();
+         let added = self.face(ir, face);
+         if added.is_err() {
+             for shape in self.records.drain(records..) {
+@@ -90,6 +148,11 @@ impl Shapes<'_> {
+             self.held.truncate(held);
+             self.curves.truncate(curves);
+             self.surfaces.truncate(surfaces);
++            self.curves_2d.truncate(curves_2d);
++            self.on_surfaces.retain(|&edge, _| edge < records);
++            for on in self.on_surfaces.values_mut() {
++                on.retain(|one| one.surface <= surfaces);
++            }
+         }
+         added
+     }
+@@ -286,6 +349,116 @@ impl Shapes<'_> {
+         Ok((!faces.is_empty()).then(|| self.add(id, "Sh\n".to_owned(), faces)))
+     }
+ 
++    /// The curve of `coedge` in the parameters of its face's surface.
++    fn image(
++        &self,
++        ir: &CadIr,
++        coedge: &cadmpeg_ir::topology::Coedge,
++        stretch: f64,
++    ) -> Result<Image, CodecError> {
++        let nurbs = coedge
++            .pcurves
++            .first()
++            .and_then(|one| self.index.pcurves_by_id.get(one.pcurve.as_str()))
++            .and_then(|&i| match &ir.geometry.pcurves[i].geometry {
++                PcurveGeometry::Nurbs { nurbs } if nurbs.weights().is_none() => Some(nurbs),
++                _ => None,
++            })
++            .ok_or_else(|| unsupported("curved face without curves in its parameters"))?;
++        Ok(Image {
++            degree: nurbs.degree(),
++            knots: nurbs.knots().as_slice().to_vec(),
++            points: nurbs
++                .control_points()
++                .iter()
++                .map(|point| {
++                    let point = point.get();
++                    [point.u, point.v * stretch]
++                })
++                .collect(),
++        })
++    }
++
++    /// Records the curves of a loop's edges in the parameters of its surface,
++    /// and adds the edges of no length at which the loop goes round a pole.
++    fn on_surface(
++        &mut self,
++        ir: &CadIr,
++        geometry: &SolvedSurfaceGeometry,
++        edges: Vec<(usize, Sense)>,
++        images: Vec<(Image, &str)>,
++        surface: usize,
++        sense: Sense,
++    ) -> Result<Vec<(usize, Sense)>, CodecError> {
++        let ends: Vec<_> = edges
++            .iter()
++            .zip(&images)
++            .map(|((_, way), (image, _))| {
++                let ends = [image.points[0], image.points[image.points.len() - 1]];
++                if *way == Sense::Forward {
++                    ends
++                } else {
++                    [ends[1], ends[0]]
++                }
++            })
++            .collect();
++        let mut all = Vec::new();
++        for (k, ((shape, way), (image, edge))) in edges.into_iter().zip(images).enumerate() {
++            self.curves_2d.push(image.text()?);
++            let curve = self.curves_2d.len();
++            let slot = usize::from((way == Sense::Forward) != (sense == Sense::Forward));
++            let range = [image.knots[0], image.knots[image.knots.len() - 1]];
++            let own = self.on_surfaces.entry(shape).or_default();
++            match own.iter_mut().find(|one| one.surface == surface) {
++                Some(one) if one.curves[slot].is_none() => one.curves[slot] = Some(curve),
++                Some(_) => return Err(unsupported("edge taken twice the same way")),
++                None => {
++                    let mut curves = [None; 2];
++                    curves[slot] = Some(curve);
++                    own.push(OnSurface { surface, curves, range });
++                }
++            }
++            all.push((shape, way));
++            let [from, to] = [ends[k][1], ends[(k + 1) % ends.len()][0]];
++            let gap = [to[0] - from[0], to[1] - from[1]];
++            let length = gap[0].hypot(gap[1]);
++            if length <= 1e-4 {
++                continue;
++            }
++            if !at_pole(geometry, from, to) {
++                return Err(unsupported("boundary that crosses the seam of its surface"));
++            }
++            let ends = self
++                .index
++                .edges_by_id
++                .get(edge)
++                .and_then(|&i| ir.geometry.edges[i].ends.as_ref())
++                .ok_or_else(|| unsupported("missing edge"))?;
++            let vertex = if way == Sense::Forward { &ends.end } else { &ends.start };
++            let vertex = self.vertex(ir, vertex.as_str())?;
++            self.curves_2d.push(format!(
++                "1 {} {} {} {}\n",
++                from[0],
++                from[1],
++                gap[0] / length,
++                gap[1] / length
++            ));
++            let tolerance = ir.tolerances.linear.get();
++            let pole = self.add(
++                &format!("{}:pole:{surface}:{}", self.records.len(), self.curves_2d.len()),
++                format!("Ed\n{tolerance} 1 1 1\n0\n"),
++                vec![(vertex, Sense::Forward), (vertex, Sense::Reversed)],
++            );
++            self.on_surfaces.entry(pole).or_default().push(OnSurface {
++                surface,
++                curves: [Some(self.curves_2d.len()), None],
++                range: [0.0, length],
++            });
++            all.push((pole, Sense::Forward));
++        }
++        Ok(all)
++    }
++
+     /// Adds `face` and its sense against the positive chart of its surface.
+     fn face(&mut self, ir: &CadIr, face: &Face) -> Result<(usize, Sense), CodecError> {
+         let surface = self
+@@ -372,6 +545,11 @@ impl Shapes<'_> {
+         self.surfaces.push(text);
+         self.held.push(surface.id.to_string());
+         let surface_index = self.surfaces.len();
++        let curved = !matches!(geometry.as_ref(), SolvedSurfaceGeometry::Plane(_));
++        let stretch = match geometry.as_ref() {
++            SolvedSurfaceGeometry::Cone(cone) => 1.0 / cone.half_angle().get().cos(),
++            _ => 1.0,
++        };
+         let mut wires = Vec::new();
+         for loop_id in face.loops.stated() {
+             let boundary = self
+@@ -387,6 +565,7 @@ impl Shapes<'_> {
+                 return Err(unsupported("anchored pole"));
+             }
+             let mut edges = Vec::new();
++            let mut images = Vec::new();
+             for id in ring.coedges() {
+                 let coedge = self
+                     .index
+@@ -399,6 +578,12 @@ impl Shapes<'_> {
+                 }
+                 edges.push((self.edge(ir, coedge.edge.as_str())?, coedge.sense));
+                 self.held.push(coedge.id.to_string());
++                if curved {
++                    images.push((self.image(ir, coedge, stretch)?, coedge.edge.as_str()));
++                }
++            }
++            if curved {
++                edges = self.on_surface(ir, &geometry, edges, images, surface_index, sense)?;
+             }
+             wires.push((self.add(loop_id.as_str(), "Wi\n".to_owned(), edges), sense));
+         }
+@@ -414,6 +599,43 @@ impl Shapes<'_> {
+     }
+ }
+ 
++/// Whether a surface is a single point from one place in its parameters to
++/// another.
++fn at_pole(geometry: &SolvedSurfaceGeometry, from: [f64; 2], to: [f64; 2]) -> bool {
++    match geometry {
++        SolvedSurfaceGeometry::Sphere(_) => {
++            (from[1] - to[1]).abs() < 1e-4
++                && (from[1].abs() - std::f64::consts::FRAC_PI_2).abs() < 1e-3
++        }
++        SolvedSurfaceGeometry::Cone(cone) => {
++            let angle = cone.half_angle().get();
++            (from[1] - to[1]).abs() < 1e-3
++                && (cone.radius().get() + from[1] * angle.sin()).abs() < 1e-3
++        }
++        SolvedSurfaceGeometry::Nurbs(surface) => {
++            let way = usize::from((to[0] - from[0]).abs() > (to[1] - from[1]).abs());
++            let (u_count, v_count) = (surface.u_count(), surface.v_count());
++            let across = if way == 1 { v_count } else { u_count };
++            let along = if way == 1 { u_count } else { v_count };
++            let pole = |side: usize, k: usize| {
++                let pole = if way == 1 { surface.pole(k, side) } else { surface.pole(side, k) };
++                pole.map(|pole| pole.get())
++            };
++            [0, across - 1].into_iter().any(|side| {
++                let Some(first) = pole(side, 0) else {
++                    return false;
++                };
++                (1..along).all(|k| {
++                    pole(side, k).is_some_and(|other| {
++                        (other.x - first.x).abs().max((other.y - first.y).abs()).max((other.z - first.z).abs()) < 1e-4
++                    })
++                })
++            })
++        }
++        _ => false,
++    }
++}
++
+ fn knots(values: &[f64]) -> (String, usize) {
+     let mut text = String::new();
+     let mut count = 0;
+@@ -526,6 +748,14 @@ pub(super) fn index(ir: &CadIr) -> Index<'_> {
+             .rev()
+             .map(|(i, item)| (item.id.as_str(), i))
+             .collect(),
++        pcurves_by_id: ir
++            .geometry
++            .pcurves
++            .iter()
++            .enumerate()
++            .rev()
++            .map(|(i, item)| (item.id.as_str(), i))
++            .collect(),
+         coedges_by_id: ir
+             .geometry
+             .coedges
+@@ -547,6 +777,8 @@ pub(super) fn body(index: &Index<'_>, ir: &CadIr, body: &Body) -> Result<Written
+         held: Vec::new(),
+         curves: Vec::new(),
+         surfaces: Vec::new(),
++        curves_2d: Vec::new(),
++        on_surfaces: BTreeMap::new(),
+         omitted: Vec::new(),
+         open: false,
+     };
+@@ -605,17 +837,40 @@ pub(super) fn body(index: &Index<'_>, ir: &CadIr, body: &Body) -> Result<Written
+         },
+     );
+     let mut text = format!(
+-        "CASCADE Topology V3, (c) Open Cascade\nLocations {locations}Curve2ds 0\nCurves {}\n{}Polygon3D 0\nPolygonOnTriangulations 0\nSurfaces {}\n{}Triangulations 0\nTShapes {count}\n",
++        "CASCADE Topology V3, (c) Open Cascade\nLocations {locations}Curve2ds {}\n{}Curves {}\n{}Polygon3D 0\nPolygonOnTriangulations 0\nSurfaces {}\n{}Triangulations 0\nTShapes {count}\n",
++        shapes.curves_2d.len(),
++        shapes.curves_2d.concat(),
+         shapes.curves.len(),
+         shapes.curves.concat(),
+         shapes.surfaces.len(),
+         shapes.surfaces.concat()
+     );
+     let mut held: BTreeSet<String> = shapes.held.into_iter().collect();
+-    for Shape { id, data, children } in shapes.records {
++    for (record, Shape { id, data, children }) in shapes.records.into_iter().enumerate() {
+         held.insert(id);
+-        text.push_str(&data);
+-        text.push_str("0101000\n");
++        // (An edge's representations end with a 0.)
++        match shapes.on_surfaces.get(&record) {
++            None => text.push_str(&data),
++            Some(list) => {
++                text.push_str(data.strip_suffix("0\n").unwrap_or(&data));
++                for OnSurface { surface, curves, range: [first, last] } in list {
++                    let line = match curves {
++                        [Some(one), Some(other)] => {
++                            format!("3 {one} {other} CN {surface} 0 {first} {last}\n")
++                        }
++                        [Some(one), None] | [None, Some(one)] => {
++                            format!("2 {one} {surface} 0 {first} {last}\n")
++                        }
++                        [None, None] => continue,
++                    };
++                    text.push_str(&line);
++                }
++                text.push_str("0\n");
++            }
++        }
++        // (After an empty line, as OpenCascade writes it: it skips a line there
++        // when it reads a face.)
++        text.push_str("\n0101000\n");
+         for (index, sense) in children {
+             text.push(if sense == Sense::Forward { '+' } else { '-' });
+             text.push_str(&(count - index).to_string());
+diff --git a/crates/cadmpeg-tessellate/src/pcurve.rs b/crates/cadmpeg-tessellate/src/pcurve.rs
+index 70e537f..8f56ba0 100644
+--- a/crates/cadmpeg-tessellate/src/pcurve.rs
++++ b/crates/cadmpeg-tessellate/src/pcurve.rs
+@@ -14,7 +14,7 @@ use cadmpeg_ir::math::{Point2, Vector3};
+ 
+ use crate::boundary::{Sampler, Traced};
+ use crate::face::Refusal;
+-use crate::plane::{distance, dot, midpoint, Uv};
++use crate::plane::{distance, dot, Uv};
+ use crate::surface::Carrier;
+ 
+ const PCURVE_DEPTH: u32 = 24;
+@@ -75,11 +75,7 @@ pub(crate) fn derive(
+         curve,
+         solved,
+         range: [first.min(last), first.max(last)],
+-        tolerance,
+     };
+-    if derivation.chords_follow(traced)? {
+-        return Ok(None);
+-    }
+     let mut nodes = Vec::with_capacity(traced.uv.len());
+     for (t, uv) in traced.params.iter().zip(&traced.uv) {
+         nodes.push(derivation.node(*t, *uv)?);
+@@ -107,28 +103,9 @@ struct Derivation<'s, 'a, 'b, 'c, 'd> {
+     curve: &'s CurveId,
+     solved: Option<&'s SolvedCurveGeometry>,
+     range: [f64; 2],
+-    tolerance: f64,
+ }
+ 
+ impl Derivation<'_, '_, '_, '_, '_> {
+-    fn chords_follow(&self, traced: &Traced<'_>) -> Result<bool, Refusal> {
+-        for (params, uv) in traced.params.windows(2).zip(traced.uv.windows(2)) {
+-            let Some(on_curve) = self
+-                .sampler
+-                .curve_point(self.curve, f64::midpoint(params[0], params[1]))?
+-            else {
+-                continue;
+-            };
+-            let Some(on_chord) = self.carrier.point_uncached(midpoint(uv[0], uv[1]))? else {
+-                continue;
+-            };
+-            if distance(on_curve, on_chord) > self.tolerance {
+-                return Ok(false);
+-            }
+-        }
+-        Ok(true)
+-    }
+-
+     fn curve_tangent(&self, t: f64) -> Result<Option<Vector3>, Refusal> {
+         if let Some(geometry) = self.solved {
+             let sampler = self.sampler;

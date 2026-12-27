@@ -5,8 +5,8 @@
 let e = null;
 let loading = null;
 
-async function wasmBytes() {
-    const url = new URL('./unc.wasm', import.meta.url);
+// A module's bytes, from beside this file.
+export async function wasmBytes(url) {
     if (url.protocol === 'file:') {
         // Node, which can't fetch a file.
         const fs = 'node:fs/promises';
@@ -22,7 +22,7 @@ export function ready() {
         // The module takes its trigonometry from here, so its numbers match
         // the page's to the last digit.
         const env = { cos: Math.cos, sin: Math.sin, atan2: Math.atan2, asin: Math.asin, acos: Math.acos, atan: Math.atan };
-        const { instance } = await WebAssembly.instantiate(await wasmBytes(), { env });
+        const { instance } = await WebAssembly.instantiate(await wasmBytes(new URL('./unc.wasm', import.meta.url)), { env });
         e = instance.exports;
     })();
     // A failed load is tried again next time.

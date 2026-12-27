@@ -27,6 +27,13 @@ const dimension = (text) => unescape(text).replace(/<MOD-DIAM>/g, '⌀').replace
 // measures is told from how SolidWorks writes the value.
 const roleOf = (value) => (/^R/.test(value) ? 'Radius' : /^⌀/.test(value) ? 'Diameter' : /°$/.test(value) ? 'Angle' : 'Dimension');
 
+// Everything in the tree with a name, planes and folders too. (Ids start at 1,
+// and configurations are given 0.)
+export function readNames(xml) {
+    return [...xml.matchAll(/<\w+\b([^>]*)>/g)].map(([, text]) => attributesOf(text))
+        .filter((attributes) => Number(attributes.id) && attributes.Name).map((attributes) => ({ id: Number(attributes.id), name: attributes.Name }));
+}
+
 export function readFeatures(xml) {
     const start = xml.indexOf('<Keywords');
     if (start < 0) return [];

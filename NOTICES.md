@@ -32,9 +32,13 @@ unc is GPL-3.0 (see LICENSE). These parts came from elsewhere.
 > OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 > SOFTWARE.
 
+**cadmpeg** (compiled into the modules in `src/kernels/cadmpeg/`, with the changes in `cadmpeg/patches/`), Apache License 2.0, https://github.com/cadmpeg/cadmpeg. Its licence, and those of the crates it is built with, are in `src/kernels/cadmpeg/licences.txt`, which the build writes.
+
 **fzstd** (a dependency, licence in its own package), MIT, Copyright (c) 2020 Arjun Barrett.
 
 **Parasolid's base schema** (`src/kernels/parasolid-schema.js`): the field list of the published schema 13006, taken from the copy in the MIT-licensed ps-parser project.
+
+**SolidWorks' sketches** (`src/formats/solidworks/sketches.js` and the sketches in `docs/formats/solidworks.md`): how a sketch's records are laid out was first read in the format notes of the [cadmpeg](https://github.com/cadmpeg/cadmpeg) project (`docs/formats/sldprt.md`, CC BY 4.0), then checked on files and written here in other words. None of its code is used.
 
 **FreeCAD's material list** (`src/formats/freecad/materials.js`): names and densities from the material cards in the FreeCAD repository.
 

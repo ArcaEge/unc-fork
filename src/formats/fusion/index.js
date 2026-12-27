@@ -13,10 +13,11 @@
 // rather than failing. It needs no page, so it can run outside a browser.
 
 import { later } from '../../core/background.js';
+import { orWithCadmpeg } from '../../core/instead.js';
 import { pace } from '../../core/pace.js';
 import { listZip, unzipEntry } from '../../core/zip.js';
 import { entryEnding } from './bytes.js';
-import { linkTimelines, placeInTimeline, placeReferences, readDesign } from './design.js';
+import { joinParts, linkTimelines, placeInTimeline, placeReferences, readDesign } from './design.js';
 import { brepMesher } from './exact.js';
 import { getReady, withHistory } from './rollback.js';
 
@@ -44,6 +45,7 @@ async function readWith(mesher, buffer, { progress = () => {}, signal } = {}) {
     if (!manifest && !entryEnding(entries, 'Manifest.dat')) throw new Error('not a Fusion design');
     if (!manifest) {
         const design = await readDesign(bytes, pace(new Map([['', bytes.length]]), progress, signal)(''), mesher);
+        joinParts(design);
         placeInTimeline(design);
         return { name: null, references: [], details, ...design };
     }
@@ -68,6 +70,7 @@ async function readWith(mesher, buffer, { progress = () => {}, signal } = {}) {
     // Designs the root references (an assembly built from other designs)
     // are drawn where it places them.
     const placedNames = await placeReferences(design, rootBytes, entries, names, { at, mesher });
+    joinParts(design);
     linkTimelines(design);
     placeInTimeline(design);
     return {
@@ -84,9 +87,12 @@ export const fusion = {
         '.f3d': { label: 'Fusion', tier: 'native' },
         '.f3z': { label: 'Fusion', tier: 'native' },
     },
-    async open({ buffer }, { progress, signal, remember, remembers } = {}) {
-        const design = withHistory(await readFusionFile(buffer, { progress, signal, remember: remembers ? remember : null }));
-        later((left) => getReady(design, left), signal);
-        return design;
+    async open({ buffer, name }, ctx) {
+        const { progress, signal, remember, remembers } = ctx;
+        return orWithCadmpeg(async () => {
+            const design = withHistory(await readFusionFile(buffer, { progress, signal, remember: remembers ? remember : null }));
+            later((left) => getReady(design, left), signal);
+            return design;
+        }, ctx, { buffer, name, format: 'f3d', label: 'Fusion' });
     },
 };

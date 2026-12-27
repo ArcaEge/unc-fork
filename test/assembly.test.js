@@ -3,6 +3,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createMechanism } from '../src/assembly/mechanism.js';
+import { createSolver } from '../src/assembly/solver.js';
 import { readJoints } from '../src/formats/freecad/joints.js';
 import { measure, ready } from '../src/index.js';
 
@@ -56,6 +57,21 @@ test('a slider stops at its limits, and a limit on a turn it lacks does nothing'
     near(slideTo(0.3), 0.3, 1e-2);
     near(slideTo(3), 0.5, 1e-2);
     near(slideTo(-4), -1, 1e-2);
+});
+
+test('parts at a limit follow one that is dragged, and do not hold it back', () => {
+    const solver = createSolver({
+        parts: 3, size: 10, centres: [[0, 0, 0], [1, 0, 0], [2, 0, 0]],
+        joints: [
+            { a: null, b: 0, type: 'slider', frame: still() },
+            // At the end of its range, and held there by the two after it.
+            { a: 0, b: 1, type: 'slider', frame: still(), limits: { slide: [0, 1] } },
+            { a: 1, b: 2, type: 'planar', frame: still() },
+            { a: 0, b: 2, type: 'planar', frame: still() },
+        ],
+    });
+    const poses = solver.drag([still(), still(), still()], 0, { local: [0, 0, 0], point: [0, 0, -4], turn: null });
+    for (const pose of poses) assert.ok(Math.abs(pose[14] + 4) < 1e-6);
 });
 
 test('a part moved without the solver is brought back within its limits', () => {

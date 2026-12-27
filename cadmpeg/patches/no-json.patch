@@ -1,0 +1,43 @@
+diff --git a/crates/cadmpeg-ir/Cargo.toml b/crates/cadmpeg-ir/Cargo.toml
+index d895e72..eec92b6 100644
+--- a/crates/cadmpeg-ir/Cargo.toml
++++ b/crates/cadmpeg-ir/Cargo.toml
+@@ -14,6 +14,8 @@ keywords = ["cad", "brep", "geometry", "transcoding", "provenance"]
+ categories = ["data-structures", "encoding", "graphics"]
+ 
+ [features]
++# A record that can only be kept in part is dropped.
++whole-records = []
+ # `schema` builds the `JsonSchema` derives and `cadir_json_schema()`. No
+ # dependent enables it: schema readers use `CADIR_JSON_SCHEMA` and
+ # `DECODE_SIDECAR_JSON_SCHEMA`, the committed `schema/*.json`. The CI
+diff --git a/crates/cadmpeg-ir/src/bounds.rs b/crates/cadmpeg-ir/src/bounds.rs
+index e74de9d..1663952 100644
+--- a/crates/cadmpeg-ir/src/bounds.rs
++++ b/crates/cadmpeg-ir/src/bounds.rs
+@@ -822,6 +822,10 @@ pub(crate) fn unstate_outside(
+     ir: &mut crate::document::CadIr,
+     outside: &BTreeMap<Outside, Bound>,
+ ) -> Result<Vec<Unstated>, cadmpeg_core::CodecError> {
++    // (It takes the JSON reader of every kind of record. Such a value is kept.)
++    if cfg!(feature = "whole-records") {
++        return Ok(Vec::new());
++    }
+     let mut unstated = Vec::new();
+     let mut fields = Vec::new();
+     let mut names = None;
+diff --git a/crates/cadmpeg-ir/src/document.rs b/crates/cadmpeg-ir/src/document.rs
+index b7f7341..e3b9f29 100644
+--- a/crates/cadmpeg-ir/src/document.rs
++++ b/crates/cadmpeg-ir/src/document.rs
+@@ -1486,6 +1486,10 @@ macro_rules! declare_document_arenas {
+                 id: &str,
+                 rewrite: &mut dyn FnMut(&mut serde_json::Value) -> bool,
+             ) -> bool {
++                // (It takes the JSON reader and writer of every kind of record.)
++                if cfg!(feature = "whole-records") {
++                    return false;
++                }
+                 let crate::give_up::Arena::Home { home, field } = arena else {
+                     return false;
+                 };

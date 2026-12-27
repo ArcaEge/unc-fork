@@ -3,6 +3,15 @@
 
 export const utf16 = new TextDecoder('utf-16le');
 
+// The string at `at`, a u32 length and then UTF-16, and where it ends. Null when
+// it is over 64 characters, or isn't `expected`.
+export function readString(view, at, expected) {
+    const length = view.getUint32(at, true);
+    if (length > 64 || at + 4 + length * 2 > view.byteLength) return null;
+    const text = utf16.decode(new Uint8Array(view.buffer, view.byteOffset + at + 4, length * 2));
+    if (expected && text !== expected) return null;
+    return { text, end: at + 4 + length * 2 };
+}
 
 // The scene graph and the design segment both write strings as a u32 length
 // then UTF-16. Walking the buffer once for every length-prefixed ASCII string

@@ -1,6 +1,21 @@
 # The file types
 
-Each has its own folder in `src/formats/`, and the comments there say how the format is laid out.
+Each has its own folder in `src/formats/`. What unc reads of each is below. How the files themselves are laid out has a page for each format, down to the bytes for those that aren't published:
+
+| Page | Files |
+| --- | --- |
+| [Fusion](formats/fusion.md), [its design segment](formats/fusion-design.md), [its sketches](formats/fusion-sketches.md), [its joints](formats/fusion-joints.md) and [its exact shapes](formats/fusion-brep.md) | `.f3d` `.f3z` `.smb` `.smbh` |
+| [SolidWorks](formats/solidworks.md) | `.SLDPRT` `.SLDASM` `.SLDDRW` |
+| [Parasolid](formats/parasolid.md) and [all its nodes](formats/parasolid-schema.md) | `.x_t` `.x_b` `.xmt_txt` `.xmt_bin` |
+| [FreeCAD](formats/freecad.md) | `.FCStd`, `.brep` as text |
+| [STEP, IGES and BREP](formats/step.md) | `.step` `.stp` `.igs` `.iges` `.brep` `.brp` |
+| [Meshes](formats/meshes.md) | `.stl` `.3mf` `.obj` `.ply` `.glb` |
+| [DXF](formats/dxf.md), [G-code](formats/gcode.md), [zip](formats/zip.md) | `.dxf` `.gcode` `.zip` |
+| [Onshape](formats/onshape.md) | what its web API gives. unc doesn't read it |
+
+Fusion, SolidWorks and Parasolid all describe a body by faces on surfaces. [From exact shapes to triangles](formats/exact-shapes.md) has the formulas they share, and how a face is made of them.
+
+The pages are meant to be enough to write a reader from, with no file at hand. To check that, readers for Fusion, SolidWorks and Parasolid were written from them alone, without looking at unc's code, and run on real files. What those got wrong or had to guess was then put into the pages. They also say what was confirmed on real files, what is a guess, what didn't work, and what nobody has worked out yet.
 
 ## Fusion: `.f3d`, `.f3z`
 
@@ -13,6 +28,8 @@ What was moved, hidden or painted since it was put in has a record of its own, w
 A face is painted with its own appearance, or its body's, or that of the body's physical material (`appearances.js`). Only an appearance's main colour and how see-through it is are read, not its pictures or how it shines.
 
 The timeline follows the list of steps the design keeps, in its order (`inOrder` in `timeline.js`). A name that isn't on that list is part of another step. Rolled back, a component is left out until the step that brings it in.
+
+Joints say which two parts they hold, where, and how far they can move (`joints.js`), and motion links tie joints together. They are found with the directory beside the design segment (`directory.js`), and placed once all linked designs are in, since a joint can reach into one. A part held still in its component goes where that goes. The constraints that newer designs can have beside joints are taken together, for what they leave a part free to do (`src/assembly/freedom.js`), and become the joint that does the same.
 
 Which way is up comes from the design's saved front and top views (`readUpAxis` in `names.js`), so a design whose view cube was turned over stands as it does in Fusion.
 
@@ -28,9 +45,11 @@ Not read: shapes saved in binary form, and hidden shapes too large to mesh in re
 
 ## SolidWorks: `.SLDPRT`, `.SLDASM`, `.SLDDRW`
 
-Parts have the meshes SolidWorks draws with, a list of features with dimensions, and a Parasolid history (`crates/parasolid`) that rollback uses, and that a STEP export takes its true surfaces and curves from. Assemblies keep a copy of each part's mesh, with positions and mates, and nothing more exact: a STEP export has true surfaces for the parts whose own files are beside the assembly. Drawings only have a saved picture.
+Parts have the meshes SolidWorks draws with, a list of features with dimensions, their sketches' curves, and a Parasolid history (`crates/parasolid`) that rollback uses, and that a STEP export takes its true surfaces and curves from. Assemblies keep a copy of each part's mesh, with positions and mates, and nothing more exact: a STEP export has true surfaces for the parts whose own files are beside the assembly. Drawings only have a saved picture.
 
-Not read: files from SolidWorks 2014 or older, and what a feature's dialog holds beyond names and dimensions. Appearance colours are approximate, since the files name an appearance without giving its colour.
+A sketch is drawn without its construction lines and what is projected into it from outside. A curve that can't be read isn't guessed at: its sketch's step says how many there are. The sketches of an assembly's parts come from the parts' own files, where those are beside it.
+
+Not read: files from SolidWorks 2014 or older, a sketch's text, and what a feature's dialog holds beyond names and dimensions. Appearance colours are approximate, since the files name an appearance without giving its colour.
 
 ## STEP, IGES, BREP: `.step` `.stp` `.igs` `.iges` `.brep` `.brp`
 
@@ -51,6 +70,31 @@ A transmit is a list of nodes, whose layout changed over the years. Most files s
 Which way is up is guessed as for STEP.
 
 Not read: files from versions of Parasolid older than 7, and faces that are meshes rather than surfaces (what newer programs make of a scan or a lattice), which are left out. A body with nothing else is named in `hiddenBodies`.
+
+## Other CAD programs, through cadmpeg
+
+[cadmpeg](https://github.com/cadmpeg/cadmpeg) reads these (`src/formats/cadmpeg/`). They are finished shapes as the program saved them, with names, colours and the assembly tree where cadmpeg knows them, and no timeline or sketches. Parts that lie in files of their own are read when they are beside the assembly, and named in `references` when they aren't.
+
+| Program | Files | |
+| --- | --- | --- |
+| Inventor | `.ipt` `.iam` | |
+| CATIA | `.CATPart` | |
+| NX, Creo | `.prt` | told apart by how the file starts; Creo adds a number, as in `.prt.5` |
+| Solid Edge | `.par` `.psm` `.asm` `.dft` | |
+| Rhino | `.3dm` | surfaces, solids and meshes |
+| Alibre Design | `.AD_PRT` `.AD_ASM` | |
+| IronCAD | `.ics` | |
+| Shapr3D | `.shapr` | |
+| Onshape | `.onshape-bundle` | |
+| SolidCraft | `.solidcraft` `.sc` | |
+| ACIS | `.sat` `.sab` `.smt` `.smb` | |
+| Creo View, eDrawings | `.pvz`, `.eprt` `.easm` `.edrw` | |
+| OpenUSD | `.usd` `.usda` `.usdc` `.usdz` | meshes |
+| STEP, packed | `.stpz` `.stpA` | |
+
+How much of a file cadmpeg knows differs with the program and its version. Faces it can't draw are left out and counted in `details`.
+
+Of others it can so far only tell what they are, and for some find the picture saved in them: JT, 3DXML, SketchUp, PRC, Revit, DWG, ZW3D and Vectorworks. Such a file opens as a design with no bodies, with `picture` and a `note` that says so, or fails with that note where it has no picture.
 
 ## STL: `.stl`
 

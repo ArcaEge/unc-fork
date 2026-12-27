@@ -10,6 +10,7 @@
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { MODULES } from '../src/kernels/cadmpeg-modules.js';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 const src = join(root, 'src');
@@ -54,7 +55,7 @@ const crate = readFileSync(join(root, 'Cargo.toml'), 'utf8').match(/^version = "
 const own = readFileSync(join(src, 'version.js'), 'utf8').match(/VERSION = '([^']+)'/)?.[1];
 if (version !== own) problems.push(`package.json is version ${version} but src/version.js is ${own}`);
 if (version !== crate) problems.push(`package.json is version ${version} but Cargo.toml is ${crate}`);
-if (!existsSync(join(src, 'kernels', 'unc.wasm'))) problems.push("src/kernels/unc.wasm isn't built: run npm run build");
+for (const name of ['unc.wasm', ...Object.keys(MODULES).map((one) => `cadmpeg/${one}.wasm.gz`)]) if (!existsSync(join(src, 'kernels', name))) problems.push(`src/kernels/${name} isn't built: run npm run build`);
 
 if (problems.length) {
     console.error(problems.map((problem) => `- ${problem}`).join('\n'));

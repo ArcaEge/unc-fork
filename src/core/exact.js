@@ -3,7 +3,7 @@
 
 const readers = new WeakMap();
 
-// `read` gives the body's shape, as export/step.js takes it, or null.
+// `read` gives the body's shape, as export/solids.js takes it, or null.
 export function giveExact(body, read) {
     readers.set(body, read);
     return body;

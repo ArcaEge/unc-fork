@@ -71,6 +71,56 @@ test('a path that runs past the end of the scene is left alone', () => {
     assert.deepEqual(xs(scene(cut).filter((component) => component.bodies.length)), { 21: 1 });
 });
 
+test("a mesh is read when only a text's record writes out its vertex format", () => {
+    const line = Float32Array.of(1, 2, 0, 4, 6, 0);
+    const text = [...wide('FTextNode'), ...none(9), ...wide('VertexFormat'), ...wide('Plain'), ...u32(1, 2, 0, 0, 0, 0, 0), ...none(20)];
+    // A line strip, with its format by name alone, then where its points are.
+    const curve = [...wide('SketchCurve'), ...none(9), ...wide('OgsSimpleMesh'), ...none(24), ...u32(3), ...none(3), ...wide('VertexFormat'), ...wide('Plain'), ...u32(0, 0, 0, line.byteLength), ...none(9)];
+    const drawn = (before) => readScene(new Uint8Array([...before, ...curve, ...wide('Sketch3D'), ...none(20)]), new Uint8Array(line.buffer))[0].sketches.map(({ lines }) => lines && [...lines]);
+    assert.deepEqual(drawn(text), [[...line]]);
+    // (Nor does it stop at one that no record writes out.)
+    assert.deepEqual(drawn([]), [null]);
+});
+
+// A sketch's curve as the scene keeps it: its box, then what it is.
+const doubles = (...values) => [...new Uint8Array(Float64Array.from(values).buffer)];
+const curveOf = (label, box, record) => [...wide('SketchCurve'), ...none(49), ...doubles(...box), 0, 1, ...wide(label), ...node(), ...record];
+const sketchOf = (...parts) => readScene(new Uint8Array([...parts.flat(), ...wide('Sketch3D'), ...none(20)]), new Uint8Array(0))[0].sketches[0];
+const near = (a, b) => assert.ok(a.every((v, k) => Math.abs(v - b[k]) < 1e-5), `${a} is not ${b}`);
+// A quarter circle of radius 2 about (1, 1), from (3, 1) to (1, 3).
+const quarter = curveOf('CircleArc<double>', [1, 1, 0, 3, 3, 0], [...u32(120), ...doubles(0, 1, 2, 1, 1, 0, 0, 0, 1, 0, Math.PI / 2, 3, 1, 0)]);
+
+test('a sketch has the arcs that the scene keeps only as what they are', () => {
+    const { lines, lineStarts } = sketchOf(quarter);
+    assert.deepEqual([...lineStarts], [0]);
+    near([...lines.slice(0, 3)], [3, 1, 0]);
+    near([...lines.slice(-3)], [1, 3, 0]);
+    for (let k = 0; k < lines.length; k += 3) assert.ok(Math.abs(Math.hypot(lines[k] - 1, lines[k + 1] - 1) - 2) < 1e-5);
+});
+
+test('a sketch has the ellipses and the splines that the scene keeps as what they are', () => {
+    // Half an ellipse, 3 along x and 1 along y, from (3, 0) to (-3, 0).
+    const half = sketchOf(curveOf('FEllipseArc<Precision>', [-3, 0, 0, 3, 1, 0], doubles(0, 0, 0, 1, 3, 0, 1, 0, 1, 0, 0, 0, Math.PI, 0, 0))).lines;
+    near([...half.slice(0, 3)], [3, 0, 0]);
+    near([...half.slice(-3)], [-3, 0, 0]);
+    assert.ok(Math.max(...half) <= 3 && Math.abs(half[half.length / 2 + 1] - 1) < 1e-3);
+    // A quarter of the circle of radius 1, as a spline with weights.
+    const w = Math.SQRT1_2;
+    const spline = (weights) => [...u32(2, 3), ...doubles(1, 0, 0, 1, 1, 0, 0, 1, 0), ...u32(6), ...doubles(0, 0, 0, 1, 1, 1), ...(weights ? [1, 1, ...doubles(...weights)] : [0, 0]), ...doubles(1e-9), ...u32(120), ...doubles(0, 1)];
+    const round = sketchOf(curveOf('FNurbsCurve<Precision>', [0, 0, 0, 1, 1, 0], spline([1, w, 1]))).lines;
+    for (let k = 0; k < round.length; k += 3) assert.ok(Math.abs(Math.hypot(round[k], round[k + 1]) - 1) < 1e-5);
+    const plain = sketchOf(curveOf('FNurbsCurve<Precision>', [0, 0, 0, 1, 1, 0], spline(null))).lines;
+    near([...plain.slice(plain.length / 2, plain.length / 2 + 3)], [0.75, 0.75, 0]);
+});
+
+test("a curve that can't be right is left out, and what is after it isn't taken for it", () => {
+    const wrong = curveOf('CircleArc<double>', [0, 0, 0, 1, 1, 0], [...u32(120), ...doubles(0, 1, 2, 1, 1, 0, 0, 0, 1, 0, Infinity, 3, 1, 0)]);
+    assert.equal(sketchOf(wrong).lines, null);
+    const endless = curveOf('FNurbsCurve<Precision>', [0, 0, 0, 1, 1, 0], [...u32(3, 0xffffffff), ...none(40)]);
+    assert.equal(sketchOf(endless).lines, null);
+    assert.equal(sketchOf(wrong, quarter).lineStarts.length, 1);
+});
+
 test('a linked design goes where the occurrence whose record names it is', async () => {
     const GUID = '12345678-1234-4234-8234-123456789012';
     const record = (id, name) => {

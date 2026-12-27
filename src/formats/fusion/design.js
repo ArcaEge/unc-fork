@@ -9,7 +9,9 @@ import { isUnpainted, paintBodies, readAppearances, readAssetNames } from './app
 import { designEntries, entryEnding, findUtf16 } from './bytes.js';
 import { nameComponentSketches, nameComponents, readComponents } from './components.js';
 import { describeFaces, drawHiddenBodies, readBreps } from './exact.js';
+import { readDirectory } from './directory.js';
 import { exactEntry, findLooks, lookOf, readHistoryOf } from './history.js';
+import { joinComponents, readJoints } from './joints.js';
 import { bodyRecords, nameBodies, nameSketches, readBodies, readBodyRecords, readRootName, readUpAxis } from './names.js';
 import { copyGroup, placeComponent, sceneIn } from './scene.js';
 import { drawExact, PLACE, readInside, readLinks, readOccurrences, readOff, rigidAt, sorted } from './undrawn.js';
@@ -29,6 +31,8 @@ function once(read, entries) {
 
 // The design segment. (One first made in an older Fusion is just "Design1".)
 const segmentIn = (entries) => entryEnding(entries, 'FusionDesignSegmentType1/BulkStream.dat') || entryEnding(entries, 'Design1/BulkStream.dat');
+
+const directoryIn = (entries) => entryEnding(entries, 'FusionDesignSegmentType1/MetaStream.dat') || entryEnding(entries, 'Design1/MetaStream.dat');
 
 // Does `jobs`, a few at once, in order. Gives a promise for each.
 const READ_AT_ONCE = 4;
@@ -80,9 +84,9 @@ export async function readDesign(bytes, at = async () => {}, mesher = undefined)
     const features = bulk ? readTimeline(bulk, [...design?.components.values() ?? []].slice(1).map((component) => component.section)) : [];
     await told(0.6);
     const shown = features.filter((feature) => !feature.copied);
-    if (bulk) attachParameters(shown, readParameters(bulk));
-    await told(0.7);
     const timeline = (bulk && inOrder(bulk, shown)) || shown;
+    await told(0.7);
+    if (bulk) attachParameters(bulk, timeline, readParameters(bulk));
     await told(0.75);
     // What each step puts in, by the occurrences it makes, for its name.
     if (design && timeline.some((step) => step.makes && !step.name)) {
@@ -100,7 +104,7 @@ export async function readDesign(bytes, at = async () => {}, mesher = undefined)
             step.puts = [...new Set(puts.map(({ component }) => design.components.get(component)))];
             // A component's own id comes just before the step that makes it, too.
             if (!puts.length) step.puts = [...design.components.values()].filter(({ id }) => id > step.makes[0] && id <= step.makes[1]);
-            if (!step.puts.length && step.inside) Object.assign(step, step.inside, { makes: step.makes });
+            if (!step.puts.length && step.inside) Object.assign(step, step.inside, { makes: step.makes, parameters: step.parameters });
         }
     }
     if (components && design && components.some((c) => c.instance !== null && c.instance !== design.root)) {
@@ -184,6 +188,11 @@ export async function readDesign(bytes, at = async () => {}, mesher = undefined)
         if (entry) brepHistory = once((crew) => readHistoryOf(crew, entry, root, { records, own: true }, root.reference ? root.matrix : null, faceColour), [entry]);
     }
     await at(0.9);
+    let moving = null;
+    try {
+        const directory = bulk && components?.length > 1 && directoryIn(entries);
+        if (directory) moving = readJoints(bulk, readDirectory(await unzipEntry(directory), bulk));
+    } catch { /* it is drawn all the same */ }
     const hiddenBodies = components ? components.flatMap((component) => component.hidden || []) : [];
     // The density of the design's physical material, in g/cm\u00b3.
     let material = null;
@@ -226,6 +235,9 @@ export async function readDesign(bytes, at = async () => {}, mesher = undefined)
     return {
         components, linkPlaces, timeline, hiddenBodies, material, picture: pictureBytes, exactFaces, brepHistory, componentHistories, componentSections,
         ...(undrawn ? { undrawn } : {}),
+        // Its joints, by the occurrences that lead to it: none but in a design
+        // that links it.
+        jointSets: moving ? [{ chain: [], read: moving }] : [],
         rootName: bulk ? readRootName(bulk) : null,
         upAxis: bulk ? readUpAxis(bulk) : null,
     };
@@ -415,6 +427,8 @@ function placeLink(design, referenced, { at, occurrence, matrix, parent, name, o
         component.instance = undefined;
     });
     design.components.push(...referenced.components);
+    for (const { chain, read } of referenced.jointSets) design.jointSets.push({ chain: [...link, ...chain], read });
+    delete referenced.jointSets;
     settleInside(design, first);
     design.hiddenBodies.push(...(referenced.hiddenBodies || []));
     // Where the root names it, so its insert step can be found; its
@@ -445,6 +459,17 @@ export function linkTimelines(design) {
         for (const own of links[step.link].design.timeline || []) timeline.push({ ...own, link: step.link, linked: true });
     }
     design.timeline = timeline;
+}
+
+// Joins the parts as the design's joints say, and those of the designs it
+// links, once all are in place.
+export function joinParts(design) {
+    const { components, jointSets } = design;
+    delete design.jointSets;
+    if (!components || !jointSets.length) return;
+    if (!ways.has(components[0])) findWays(components);
+    const joined = joinComponents(components, jointSets, (component) => ways.get(component));
+    if (joined.joints.length) Object.assign(design, joined);
 }
 
 // Says which step put each component in: `since`, by component, is how many

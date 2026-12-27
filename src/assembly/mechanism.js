@@ -9,7 +9,8 @@
 // cluster joined to it, directly, through others or by a gear, rack or screw
 // relation (design.relations), moves too so each joint still holds. A joint
 // may have limits ({ turn, slide }, each [min, max] from where it was drawn),
-// and a drag stops where one is reached.
+// and a drag stops where one is reached. design.carried lists components that
+// go where another does ([one, the other], by index), with no joint of their own.
 
 import { add, cross, distance, dot, scale, unit } from '../core/vectors.js';
 import { createSolver, invert, IDENTITY, limitsOf, multiply, past, turnAbout } from './solver.js';
@@ -27,6 +28,11 @@ const DOF = {
     pinSlot: { move: [1, 0, 0], turn: [0, 0, 1], label: 'Pin slot' },
     planar: { move: [1, 1, 0], turn: [0, 0, 1], label: 'Planar' },
     ball: { move: [0, 0, 0], turn: [1, 1, 1], label: 'Ball' },
+    // A line of one part along a plane of the other, across x; and two
+    // directions side by side. Neither is a joint in any CAD program, but a
+    // constraint can hold no more than that.
+    along: { move: [0, 1, 1], turn: [1, 0, 1], label: 'Along a plane' },
+    parallel: { move: [1, 1, 1], turn: [0, 0, 1], label: 'Parallel' },
 };
 
 // A joint's frame as a 4x4 in column order.
@@ -70,6 +76,7 @@ export function createMechanism(design, { centre = null, size = null } = {}) {
     for (const joint of joints) {
         if (joint.type === 'fastened' && joint.a !== null && joint.b !== null) parent[find(joint.a)] = find(joint.b);
     }
+    for (const [one, other] of design.carried || []) parent[find(one)] = find(other);
     const clusters = new Map();
     components.forEach((_, k) => {
         if (!k) return; // the root component's own bodies stay put

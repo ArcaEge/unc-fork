@@ -87,19 +87,24 @@ export interface Design {
     /** What the file says about itself, as [label, value]. */
     details?: [string, string][];
     summary?: string | null;
-    /** The picture saved with it, a PNG. */
+    /** The picture saved with it, a PNG as a rule. */
     picture?: Uint8Array | null;
+    /** Why there is nothing to draw but that picture, for a file whose shapes can't be read. */
+    note?: string;
     /** g/cm³. */
     material?: { kind?: string; density?: number } | null;
     joints?: Joint[];
     grounded?: number[];
-    relations?: { type: string; first: number; second: number; ratio?: number }[];
+    /** Joints that move together, by index: the second goes `ratio` times as far as the first, or `length` for each whole turn of the hinge in a rack or a screw. */
+    relations?: { kind: 'gear' | 'linear' | 'rack' | 'screw' | string; first: number; second: number; ratio?: number; length?: number }[];
+    /** Components that go where another does: [one, the other], by index. */
+    carried?: [number, number][];
     /** The design after its first `count` steps. */
     rollback?(count: number): Promise<Rollback>;
     /** Whether rollback is quick enough to follow a drag. */
     rollbackLive?: boolean;
     /** Writes bodies to a file: the finished ones, or a rollback's. */
-    export(parts: ExportPart[], format: 'step' | '3mf' | 'stl', options?: ExportOptions): Promise<Exported>;
+    export(parts: ExportPart[], format: ExportFormat, options?: ExportOptions): Promise<Exported>;
     /**
      * Works out the bodies that were hidden when the file was saved, and adds
      * them to their components with `hidden` set. With `ahead` it gives null
@@ -116,6 +121,7 @@ export interface Design {
     /** Stops what was kept running for it. */
     dispose?(): void;
 }
+export type ExportFormat = 'step' | 'iges' | 'x_b' | 'sldprt' | 'f3d' | 'fcstd' | '3dm' | 'solidcraft' | 'usdz' | '3mf' | 'stl';
 /** A component's name and those of its bodies to write. */
 export interface ExportPart { name: string | null; bodies: Body[] }
 export interface ExportOptions {
@@ -128,8 +134,12 @@ export interface Exported {
     blob: Blob;
     /** Without a dot. */
     extension: string;
-    /** In a STEP file, the bodies made of flat faces, since only their meshes are known. */
+    /** In a file of exact shapes, the bodies made of flat faces, since only their meshes are known or it can't hold their shapes. */
     flat: Body[];
+    /** Those of `flat` whose exact shapes it can't hold. */
+    refused: Body[];
+    /** What else the format can't hold, as cadmpeg says it. */
+    losses: { severity: string; message: string }[];
 }
 export interface Rollback {
     /** Null means as finished (`note` says why, if there is a reason). */
@@ -193,7 +203,7 @@ export interface Step {
     sketch?: boolean;
 }
 export interface Joint {
-    type: 'fastened' | 'revolute' | 'slider' | 'cylindrical' | 'pinSlot' | 'planar' | 'ball' | string;
+    type: 'fastened' | 'revolute' | 'slider' | 'cylindrical' | 'pinSlot' | 'planar' | 'ball' | 'along' | 'parallel' | string;
     name?: string;
     label?: string;
     /** Component indexes; null is the ground. */

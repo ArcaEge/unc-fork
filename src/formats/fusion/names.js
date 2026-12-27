@@ -1,9 +1,8 @@
 // What the design calls its bodies and sketches, and what it records about
 // each body.
 
-import { findAscii, findLabels, isTag, lookIdAt, utf16 } from './bytes.js';
+import { findAscii, findLabels, isTag, lookIdAt, readString, utf16 } from './bytes.js';
 import { SKETCH } from './components.js';
-import { readString } from './scene.js';
 
 export function surfaceArea(triangles) {
     let area = 0;
