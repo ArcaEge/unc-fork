@@ -1,6 +1,6 @@
 # What a Fusion sketch is made of
 
-The [scene](fusion.md#sketch-curves) says what a sketch looks like. The [design segment](fusion-design.md) says what it is made from: its points and curves, the constraints that tie them together, and its dimensions. Its layout isn't published. unc doesn't read this part yet, so this page is all there is.
+The [scene](fusion.md#sketch-curves) says what a sketch looks like. The [design segment](fusion-design.md) says what it is made from: its points and curves, the constraints that tie them together, and its dimensions. Its layout isn't published. Of all this, unc only reads [which step a parameter belongs to](#parameters) so far.
 
 Start with [the directory](fusion-design.md#the-directory) in `MetaStream.dat`. It gives every record's place and its class as a GUID, and with those nothing here has to be searched for.
 

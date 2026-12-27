@@ -437,7 +437,15 @@ Roles met often:
 | pattern | `C-Pattern-1-Count`, `C-Pattern-1-Angle`, `R-Pattern-1-uCount` and the like |
 | joint | `alignAngle`, `alignOffsetX`, `alignOffsetY`, `alignOffsetZ`, `RotateAngle`, `RotateMinimum`, `RotateMaximum`, `SlideMinimum`, `SlideMaximum`, `SlideRest` |
 
-A parameter's own record [links to its step](fusion-sketches.md#parameters), and that is the way to tell which step it belongs to. unc doesn't use that yet, and goes by place in the file. A role with `Dimension` in it, or starting `R-Pattern`, `C-Pattern` or `Text ` and a number, goes to the last sketch before it. Any other goes to the last step before it that isn't a sketch. That is right for nearly all modelling steps. It is **known to be wrong for joints**, whose parameters are written somewhere else and so are credited to some other step.
+A parameter's own record [links to its step](fusion-sketches.md#parameters), so that says which step it belongs to. unc finds it without the directory:
+
+1. the expression starts 50 bytes into a record, which at `tag+39` has a 1 and the `u64` id of the parameter's record
+2. that record has a `u32` of 1 at `tag+20`, then a 1 and the `u64` id of the step's record at `tag+24`. As a check, a 1 and the id of the expression's record come within 80 bytes of the tag
+3. the step is the one whose name is in a record with that id, or the step with no name that has it
+
+A step that isn't on the timeline can have parameters too, and unc leaves those out.
+
+Going by place in the file instead mostly works for modelling steps, and is wrong for joints, whose parameters are written somewhere else. unc does so only for a parameter with no such links: a role with `Dimension` in it, or starting `R-Pattern`, `C-Pattern` or `Text` and a number, goes to the last sketch before it, and any other to the last step before it that isn't a sketch.
 
 ### Names of sketches
 

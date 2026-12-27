@@ -239,16 +239,63 @@ export function readParameters(segment) {
         found.push({ at: i, expression: expression.text, role: role.text, unit: unit.text, name: name.text });
         i = name.end + 7;
     }
+    readOwners(segment, view, found);
     return found;
 }
 
-// A parameter follows the feature that owns it. A sketch's dimensions,
-// patterns and text can be written after later features (they were added
-// afterwards), so they go to the last sketch before them; every other
-// parameter goes to the last feature before it.
-export function attachParameters(timeline, parameters) {
-    const inFileOrder = [...timeline].sort((a, b) => a.at - b.at);
+// The expression is so far into a record of its own, which links back to the
+// parameter's. That one starts its list of links (how many, then a 1 and an id
+// each) with the step it belongs to, and links to the expression too.
+const EXPRESSION = 50;
+const PARAMETER = 39;
+const LINKS = 20;
+
+// Says of each parameter which step's record it names, where that can be read.
+function readOwners(segment, view, parameters) {
+    const linkAt = (at) => (segment[at] === 1 && at + 9 <= segment.length && !view.getUint32(at + 5, true) ? view.getUint32(at + 1, true) : null);
+    const wanted = new Map();
     for (const parameter of parameters) {
+        const record = parameter.at - EXPRESSION;
+        const id = record >= 0 && isTag(segment, record) ? linkAt(record + PARAMETER) : null;
+        if (id === null) continue;
+        if (!wanted.has(id)) wanted.set(id, []);
+        wanted.get(id).push({ parameter, expression: view.getUint32(record + 7, true) });
+    }
+    for (const at of tagsIn(segment)) {
+        if (at + LINKS + 13 > segment.length) break;
+        const waiting = wanted.get(view.getUint32(at + 7, true));
+        if (!waiting || view.getUint32(at + LINKS, true) !== 1) continue;
+        const step = linkAt(at + LINKS + 4);
+        if (step === null) continue;
+        // Its value and a few flags come between the two links.
+        for (const { parameter, expression } of waiting) {
+            for (let k = at + LINKS + 15; k < at + 80 && parameter.step === undefined; k++) if (linkAt(k) === expression) parameter.step = step;
+        }
+    }
+}
+
+// Gives each step its parameters, by the step's record that they name. One
+// whose step isn't on the timeline (it is part of another, or came in with a
+// pasted component) is left out.
+//
+// A parameter that names none goes by its place in the file. A sketch's
+// dimensions, patterns and text can be written after later features (they were
+// added afterwards), so they go to the last sketch before them; every other
+// parameter goes to the last feature before it.
+export function attachParameters(segment, timeline, parameters) {
+    const view = new DataView(segment.buffer, segment.byteOffset, segment.byteLength);
+    const owners = new Map();
+    for (const step of timeline) {
+        const own = step.record ?? null;
+        const id = step.at !== null ? recordOf(segment, view, step.at) : own !== null ? view.getUint32(own + 7, true) : null;
+        if (id !== null && !owners.has(id)) owners.set(id, step);
+    }
+    const inFileOrder = timeline.filter((step) => step.at !== null).sort((a, b) => a.at - b.at);
+    for (const parameter of parameters) {
+        if (parameter.step !== undefined) {
+            owners.get(parameter.step)?.parameters.push(parameter);
+            continue;
+        }
         const sketchy = /Dimension|^[RC]-Pattern\d|^Text\d/.test(parameter.role);
         let owner = null;
         for (const feature of inFileOrder) {

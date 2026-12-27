@@ -6,7 +6,7 @@ import { designEntries } from '../src/formats/fusion/bytes.js';
 import { readShapes } from '../src/formats/fusion/components.js';
 import { placeInTimeline, placeReferences } from '../src/formats/fusion/design.js';
 import { withHistory } from '../src/formats/fusion/rollback.js';
-import { inOrder, readTimeline } from '../src/formats/fusion/timeline.js';
+import { attachParameters, inOrder, readParameters, readTimeline } from '../src/formats/fusion/timeline.js';
 import { zipOf } from './files.js';
 
 // Writes made-up records as a design's segment has them.
@@ -26,6 +26,14 @@ function writer() {
             bytes.push(...new Uint8Array(Float64Array.of(0.01).buffer));
             w.u32(0x104); bytes.push(1);
             return w.gap(100);
+        },
+        // A parameter and its expression, two records that link to each other.
+        // The first names the step's record.
+        parameter(id, step, expression, role, name) {
+            w.record('430', id).gap(4 + 4); bytes.push(1);
+            w.u32(1).ids([step], 6).gap(13).ids([id + 1], 6).gap(60);
+            w.record('431', id + 1).gap(4 + 24).ids([id], 6);
+            return w.text(expression).gap(10).text(role).text('').text('mm').text(name).gap(60);
         },
         done: () => Uint8Array.from(bytes),
     };
@@ -53,6 +61,35 @@ test("a design's own list of its steps puts them in order, and leaves out the pa
     assert.deepEqual(names(steps), ['Sketch1', 'Extrude1', 'CutPaste1', 'RemoveBody-Body15']);
     // What was made for each has an id after the step before it was given.
     assert.deepEqual(steps.map((step) => step.makes), [[0, 40], [40, 70], [70, 90], [90, 95]]);
+});
+
+test('a parameter goes to the step it names, wherever it is written', () => {
+    const w = writer();
+    // This one isn't on the list.
+    w.record('411', 99).gap(40).feature('Fillet', 1, 7, 5);
+    w.record('410', 40).gap(40).feature('Sketch', 1);
+    w.record('411', 70).gap(40).feature('Extrude', 1, 5, 2);
+    w.record('412', 90).gap(40).feature('Assemble', 1, 8, 5);
+    // One with no name.
+    w.record('414', 95).gap(30).text('MirrorComponent').gap(60);
+    w.record('299', 12).gap(21).u32(4).ids([40, 70, 90, 95], 6).gap(200);
+    w.parameter(200, 90, '30 deg', 'alignAngle', 'd4');
+    w.parameter(210, 40, '4 mm', 'Linear Dimension-1', 'd1');
+    w.parameter(220, 95, '2', 'countU', 'd5');
+    w.parameter(230, 70, '9 mm', 'AlongDistance', 'd2');
+    w.parameter(240, 99, '1 mm', 'Radius', 'd3');
+    // It links to nothing that is there, so it goes by its place.
+    w.parameter(250, 40, '7 mm', 'Linear Dimension-2', 'd6');
+    const segment = w.done();
+    const lost = segment.lastIndexOf(250);
+    segment[lost] = 251;
+    const parameters = readParameters(segment);
+    assert.deepEqual(parameters.map(({ step }) => step), [90, 40, 95, 70, 99, undefined]);
+    const steps = inOrder(segment, readTimeline(segment, []));
+    attachParameters(segment, steps, parameters);
+    assert.deepEqual(steps.map((step) => [step.name ?? step.command, step.parameters.map(({ name }) => name)]), [
+        ['Sketch1', ['d1', 'd6']], ['Extrude1', ['d2']], ['Assemble1', ['d4']], ['MirrorComponent', ['d5']],
+    ]);
 });
 
 test('a design with no such list keeps the order it is written in', () => {

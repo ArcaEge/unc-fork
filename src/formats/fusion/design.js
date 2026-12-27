@@ -80,9 +80,9 @@ export async function readDesign(bytes, at = async () => {}, mesher = undefined)
     const features = bulk ? readTimeline(bulk, [...design?.components.values() ?? []].slice(1).map((component) => component.section)) : [];
     await told(0.6);
     const shown = features.filter((feature) => !feature.copied);
-    if (bulk) attachParameters(shown, readParameters(bulk));
-    await told(0.7);
     const timeline = (bulk && inOrder(bulk, shown)) || shown;
+    await told(0.7);
+    if (bulk) attachParameters(bulk, timeline, readParameters(bulk));
     await told(0.75);
     // What each step puts in, by the occurrences it makes, for its name.
     if (design && timeline.some((step) => step.makes && !step.name)) {
@@ -100,7 +100,7 @@ export async function readDesign(bytes, at = async () => {}, mesher = undefined)
             step.puts = [...new Set(puts.map(({ component }) => design.components.get(component)))];
             // A component's own id comes just before the step that makes it, too.
             if (!puts.length) step.puts = [...design.components.values()].filter(({ id }) => id > step.makes[0] && id <= step.makes[1]);
-            if (!step.puts.length && step.inside) Object.assign(step, step.inside, { makes: step.makes });
+            if (!step.puts.length && step.inside) Object.assign(step, step.inside, { makes: step.makes, parameters: step.parameters });
         }
     }
     if (components && design && components.some((c) => c.instance !== null && c.instance !== design.root)) {

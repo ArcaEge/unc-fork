@@ -2,6 +2,7 @@
 
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { describeSteps } from '../src/core/steps.js';
 import { ownersOf } from '../src/formats/fusion/rollback.js';
 import { readTimeline } from '../src/formats/fusion/timeline.js';
 
@@ -70,4 +71,11 @@ test('a step is of the component whose last step came before it', () => {
         step(50, 9, 440),
     ];
     assert.deepEqual(ownersOf(timeline, states, sections), [1, 2, -1, 0, 2, 1, 0, 0, -1]);
+});
+
+test("a construction plane's distance doesn't make it an extrude", () => {
+    const parameters = () => [{ role: 'AlongDistance', name: 'd1', expression: '9 mm' }];
+    const [plane, extrude] = describeSteps([{ name: 'WorkPlane1', parameters: parameters() }, { name: 'Extrude1', parameters: parameters() }]);
+    assert.deepEqual([plane.kind, plane.settings, plane.parameters[0].label], ['plane', [], 'Distance']);
+    assert.deepEqual(extrude.settings.map(([label]) => label), ['Type', 'Start', 'Direction', 'Extent']);
 });
