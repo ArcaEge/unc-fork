@@ -120,6 +120,10 @@ function jointErrors(type, m, size) {
         case 'pinSlot': return [...z, t[1], t[2]];
         case 'planar': return [...z, t[2]];
         case 'ball': return t;
+        // The second frame's z a line that stays along the first's plane
+        // across x, or only the two z's side by side.
+        case 'along': return [t[0], z[0]];
+        case 'parallel': return z;
         default: return [];
     }
 }
@@ -266,19 +270,42 @@ export function createSolver({ parts, fixed = [], joints = [], relations = [], c
     };
     const tieError = (tie, poses) => amount(tie.second, tie.b, poses) - tie.gain * amount(tie.first, tie.a, poses);
     // How far a joint is past its limits, as a turn and a slide; none when
-    // it has no limits.
-    const limitErrors = (joint, m) => {
+    // it has no limits. Given which joints are `pressed` against an end of
+    // their range, those are measured from there both ways and the others not
+    // at all: at the very end of a range a small motion one way is past it and
+    // the other way isn't, and a slope taken from one of them is wrong.
+    const limitErrors = (joint, m, pressed) => {
         if (!joint.limits) return [];
         const { turn, slide } = joint.limits;
+        const ends = pressed?.get(joint.index);
+        const from = (value, range, end) => (!pressed ? past(value, range) : end === undefined ? 0 : value - end);
         const out = [];
-        if (turn) out.push(past(turned(joint, m), turn));
-        if (slide) out.push(past(slideAlong(m), slide) / size);
+        if (turn) out.push(from(turned(joint, m), turn, ends?.turn));
+        if (slide) out.push(from(slideAlong(m), slide, ends?.slide) / size);
         return out;
     };
     // A joint's errors with its limits', zero when it holds within them.
-    const errorsOf = (joint, poses) => {
+    const errorsOf = (joint, poses, pressed = null) => {
         const m = relativeOf(poses, joint);
-        return [...jointErrors(joint.type, m, size), ...limitErrors(joint, m)];
+        return [...jointErrors(joint.type, m, size), ...limitErrors(joint, m, pressed)];
+    };
+    // Adds to `pressed` the ends that these poses go past and it doesn't have
+    // yet. Says whether there were any.
+    const press = (joints, poses, pressed) => {
+        let more = false;
+        for (const joint of joints) {
+            const m = relativeOf(poses, joint);
+            const ends = pressed.get(joint.index) || {};
+            for (const [how, value, near] of [['turn', turned(joint, m), 1], ['slide', slideAlong(m), size]]) {
+                const range = joint.limits[how];
+                const over = range && ends[how] === undefined ? past(value, range) : 0;
+                if (Math.abs(over) < 1e-9 * near) continue;
+                ends[how] = over < 0 ? range[0] : range[1];
+                pressed.set(joint.index, ends);
+                more = true;
+            }
+        }
+        return more;
     };
 
     // How far the joints and relations are from holding, largest error.
@@ -306,7 +333,7 @@ export function createSolver({ parts, fixed = [], joints = [], relations = [], c
         const blocks = [];
         for (const joint of used) {
             const on = [joint.a, joint.b].filter(touches);
-            if (on.length) blocks.push({ on, rows: (set) => errorsOf(joint, set).map((e) => e * JOINT_WEIGHT) });
+            if (on.length) blocks.push({ on, rows: (set, pressed) => errorsOf(joint, set, pressed).map((e) => e * JOINT_WEIGHT) });
         }
         for (const tie of ties) {
             const on = [...new Set([tie.first.a, tie.first.b, tie.second.a, tie.second.b].filter(touches))];
@@ -324,6 +351,7 @@ export function createSolver({ parts, fixed = [], joints = [], relations = [], c
                 },
             });
         }
+        const stops = limited.filter((joint) => [joint.a, joint.b].some(touches));
         const n = moving.length * 6;
         const centreNow = (set, k) => point(set[k], pivots[k]);
         const apply = (set, k, step) => multiply(motion([step[0], step[1], step[2]], [step[3] * size, step[4] * size, step[5] * size], centreNow(set, k)), set[k]);
@@ -339,11 +367,12 @@ export function createSolver({ parts, fixed = [], joints = [], relations = [], c
         // stays small, and the rest is solved in a step or two.
         let lambda = 1e-6;
         const h = 1e-7;
-        for (let iteration = 0; iteration < iterations && cost > 1e-20; iteration++) {
+        // How the rows change with each small motion, and what they add up to.
+        const slopes = (pressed) => {
             const jtj = Array.from({ length: n }, () => new Float64Array(n));
             const jtr = new Float64Array(n);
             for (const block of blocks) {
-                const r = block.rows(current);
+                const r = block.rows(current, pressed);
                 const columns = [];
                 for (const k of block.on) {
                     for (let d = 0; d < 6; d++) {
@@ -351,7 +380,7 @@ export function createSolver({ parts, fixed = [], joints = [], relations = [], c
                         step[d] = h;
                         const saved = current[k];
                         current[k] = apply(current, k, step);
-                        const rt = block.rows(current);
+                        const rt = block.rows(current, pressed);
                         current[k] = saved;
                         columns.push({ at: index.get(k) * 6 + d, values: rt.map((v, i) => (v - r[i]) / h) });
                     }
@@ -367,21 +396,40 @@ export function createSolver({ parts, fixed = [], joints = [], relations = [], c
                     }
                 }
             }
+            return { jtj, jtr };
+        };
+        // Where one step of the damped solve leads, or null.
+        const stepTo = ({ jtj, jtr }) => {
+            const a = jtj.map((row, i) => { const copy = Float64Array.from(row); copy[i] += lambda * (1 + 1e-3 * row[i]); return copy; });
+            const x = solve(a, Array.from(jtr, (v) => -v));
+            if (!x) return null;
+            // A trust region: no part turns more than half a radian or
+            // moves more than half the assembly's size in one step, as
+            // the step is only right for small motions.
+            let largest = 0;
+            for (let i = 0; i < moving.length; i++) {
+                largest = Math.max(largest, Math.hypot(x[i * 6], x[i * 6 + 1], x[i * 6 + 2]), Math.hypot(x[i * 6 + 3], x[i * 6 + 4], x[i * 6 + 5]));
+            }
+            if (largest > 0.5) for (let i = 0; i < n; i++) x[i] *= 0.5 / largest;
+            const trial = current.slice();
+            moving.forEach((k, i) => { trial[k] = apply(current, k, x.subarray(i * 6, i * 6 + 6)); });
+            return trial;
+        };
+        for (let iteration = 0; iteration < iterations && cost > 1e-20; iteration++) {
+            // Joints that are past a limit are held to it, and so are those
+            // that a step would take past one: then it is worked out again.
+            const pressed = new Map();
+            press(stops, current, pressed);
+            let slope = slopes(pressed);
+            for (let round = 0; stops.length && round < 4; round++) {
+                const trial = stepTo(slope);
+                if (!trial || !press(stops, trial, pressed)) break;
+                slope = slopes(pressed);
+            }
             let improved = false;
             for (let attempt = 0; attempt < 10; attempt++) {
-                const a = jtj.map((row, i) => { const copy = Float64Array.from(row); copy[i] += lambda * (1 + 1e-3 * row[i]); return copy; });
-                const x = solve(a, Array.from(jtr, (v) => -v));
-                if (!x) { lambda *= 10; continue; }
-                // A trust region: no part turns more than half a radian or
-                // moves more than half the assembly's size in one step, as
-                // the step is only right for small motions.
-                let largest = 0;
-                for (let i = 0; i < moving.length; i++) {
-                    largest = Math.max(largest, Math.hypot(x[i * 6], x[i * 6 + 1], x[i * 6 + 2]), Math.hypot(x[i * 6 + 3], x[i * 6 + 4], x[i * 6 + 5]));
-                }
-                if (largest > 0.5) for (let i = 0; i < n; i++) x[i] *= 0.5 / largest;
-                const trial = current.slice();
-                moving.forEach((k, i) => { trial[k] = apply(current, k, x.subarray(i * 6, i * 6 + 6)); });
+                const trial = stepTo(slope);
+                if (!trial) { lambda *= 10; continue; }
                 const trialCost = costOf(trial);
                 if (trialCost < cost) {
                     const drop = cost - trialCost;

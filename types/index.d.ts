@@ -203,7 +203,7 @@ export interface Step {
     sketch?: boolean;
 }
 export interface Joint {
-    type: 'fastened' | 'revolute' | 'slider' | 'cylindrical' | 'pinSlot' | 'planar' | 'ball' | string;
+    type: 'fastened' | 'revolute' | 'slider' | 'cylindrical' | 'pinSlot' | 'planar' | 'ball' | 'along' | 'parallel' | string;
     name?: string;
     label?: string;
     /** Component indexes; null is the ground. */

@@ -122,6 +122,7 @@ Those of [sketches](fusion-sketches.md#the-classes) and of [joints](fusion-joint
 | `D869265F-F339-4751-A066-91D30F81FF08` | construction plane |
 | `8DFDD543-F823-43AA-BDAF-C638E023F0A0` | joint |
 | `AA8B3D40-B67D-4AF1-B3CF-E1E00279B5F0` | as-built joint, rigid group |
+| `D0F69AAA-7BA0-4C9C-8A6D-7D01ADB39593` | constraint between parts |
 | `02E8AA49-08B8-439C-A8C7-221BE20143D8` | joint origin |
 | `29098FE8-08FC-4FD8-9D31-42CF164F73EB` | motion link |
 

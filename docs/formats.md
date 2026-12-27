@@ -29,7 +29,7 @@ A face is painted with its own appearance, or its body's, or that of the body's 
 
 The timeline follows the list of steps the design keeps, in its order (`inOrder` in `timeline.js`). A name that isn't on that list is part of another step. Rolled back, a component is left out until the step that brings it in.
 
-Joints say which two parts they hold, where, and how far they can move (`joints.js`), and motion links tie joints together. They are found with the directory beside the design segment (`directory.js`), and placed once all linked designs are in, since a joint can reach into one. A part held still in its component goes where that goes. The constraints that newer designs can have beside joints aren't followed.
+Joints say which two parts they hold, where, and how far they can move (`joints.js`), and motion links tie joints together. They are found with the directory beside the design segment (`directory.js`), and placed once all linked designs are in, since a joint can reach into one. A part held still in its component goes where that goes. The constraints that newer designs can have beside joints are taken together, for what they leave a part free to do (`src/assembly/freedom.js`), and become the joint that does the same.
 
 Which way is up comes from the design's saved front and top views (`readUpAxis` in `names.js`), so a design whose view cube was turned over stands as it does in Fusion.
 

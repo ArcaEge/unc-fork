@@ -28,6 +28,11 @@ const DOF = {
     pinSlot: { move: [1, 0, 0], turn: [0, 0, 1], label: 'Pin slot' },
     planar: { move: [1, 1, 0], turn: [0, 0, 1], label: 'Planar' },
     ball: { move: [0, 0, 0], turn: [1, 1, 1], label: 'Ball' },
+    // A line of one part along a plane of the other, across x; and two
+    // directions side by side. Neither is a joint in any CAD program, but a
+    // constraint can hold no more than that.
+    along: { move: [0, 1, 1], turn: [1, 0, 1], label: 'Along a plane' },
+    parallel: { move: [1, 1, 1], turn: [0, 0, 1], label: 'Parallel' },
 };
 
 // A joint's frame as a 4x4 in column order.
