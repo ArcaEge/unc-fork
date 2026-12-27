@@ -10,7 +10,7 @@ What is stated plainly held in every design tried, and guesses are called that. 
 
 Offsets are from the record's tag. Lengths are in centimetres and angles in radians. Places are in the sketch's own coordinates, where z is 0 unless it is a 3D sketch.
 
-**A link** to another record is a byte of 1, the `u64` id and two bytes of zero, 11 in all. A link to nothing is a single byte of 0.
+**A link** to another record is a byte of 1, the `u64` id and two bytes of zero, 11 in all. A link to nothing is a single byte of 0. If the first of those two bytes is a 1, it is a [longer link into another design](fusion-joints.md#parts-in-linked-designs).
 
 **A list** is a `u32` count and that many links.
 

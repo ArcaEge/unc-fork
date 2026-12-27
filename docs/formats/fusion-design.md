@@ -99,7 +99,7 @@ All of this was tried on 39 segments with some 280,000 records, of old and new f
 
 ### Classes by GUID
 
-Those of sketches are [on their own page](fusion-sketches.md#the-classes). These are the steps that have parameters, by the name in their records and the roles of their parameters. The GUIDs don't depend on the language that Fusion ran in, unlike the names of steps:
+Those of [sketches](fusion-sketches.md#the-classes) and of [joints](fusion-joints.md#the-classes) are on their own pages. These are the steps that have parameters, by the name in their records and the roles of their parameters. The GUIDs don't depend on the language that Fusion ran in, unlike the names of steps:
 
 | Class GUID | Step |
 | --- | --- |
@@ -121,6 +121,7 @@ Those of sketches are [on their own page](fusion-sketches.md#the-classes). These
 | `B0B3D9E5-1C25-47BC-ABCD-E723F193DF1B` | pattern on a path |
 | `D869265F-F339-4751-A066-91D30F81FF08` | construction plane |
 | `8DFDD543-F823-43AA-BDAF-C638E023F0A0` | joint |
+| `AA8B3D40-B67D-4AF1-B3CF-E1E00279B5F0` | as-built joint, rigid group |
 | `02E8AA49-08B8-439C-A8C7-221BE20143D8` | joint origin |
 | `29098FE8-08FC-4FD8-9D31-42CF164F73EB` | motion link |
 
@@ -453,7 +454,7 @@ A sketch's name is its step's name. In the older layout, a component's list of s
 
 ## Joints
 
-Joints are steps in the timeline, with the parameters above. That is all that is read. Which two parts a joint holds, its axis and its limits haven't been found. A part that a joint moved is drawn where it ended up, which the [records of places](#where-things-have-been-moved-to) give.
+Joints are steps in the timeline, with the parameters above. That is all that unc reads. Which parts a joint holds, its axis and its limits are in the segment too, and have [a page of their own](fusion-joints.md). A part that a joint moved is drawn where it ended up, which the [records of places](#where-things-have-been-moved-to) give.
 
 ## Which way is up
 
@@ -565,7 +566,7 @@ Dead ends:
 
 - which class is what, for most of the GUIDs in the directory
 - the layout of most classes. Well over a hundred appear in a typical design, and about ten are read
-- joints: which parts, axes and limits
+- some of [what a joint is made of](fusion-joints.md#what-isnt-known)
 - some of [what a sketch is made of](fusion-sketches.md#what-isnt-known)
 - the selections behind a step: which edges a fillet is on, or which profile an extrude used
 - user parameters as a table, and configurations
