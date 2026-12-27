@@ -32,6 +32,8 @@ unc is GPL-3.0 (see LICENSE). These parts came from elsewhere.
 > OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 > SOFTWARE.
 
+**cadmpeg** (compiled into the modules in `src/kernels/cadmpeg/`, with the changes in `cadmpeg/patches/`), Apache License 2.0, https://github.com/cadmpeg/cadmpeg. Its licence, and those of the crates it is built with, are in `src/kernels/cadmpeg/licences.txt`, which the build writes.
+
 **fzstd** (a dependency, licence in its own package), MIT, Copyright (c) 2020 Arjun Barrett.
 
 **Parasolid's base schema** (`src/kernels/parasolid-schema.js`): the field list of the published schema 13006, taken from the copy in the MIT-licensed ps-parser project.

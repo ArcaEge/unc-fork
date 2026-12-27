@@ -32,8 +32,10 @@
 // in the file. So its colour is an approximation, from the name.
 //
 // Older files (SolidWorks 2014 and before) are OLE compound documents laid
-// out quite differently, and aren't read.
+// out quite differently. cadmpeg is tried on those, and on a part that has no
+// meshes saved in it.
 
+import { orWithCadmpeg } from '../../core/instead.js';
 import { readPreviewImage } from './info.js';
 import { readSolidWorksFile } from './part.js';
 
@@ -45,8 +47,8 @@ export const solidworks = {
         // A drawing has no shapes of its own, only the picture saved in it.
         '.slddrw': { label: 'SolidWorks', tier: 'picture' },
     },
-    async open({ buffer, extension }, { sibling, progress }) {
+    async open({ buffer, extension, name }, ctx) {
         if (extension === '.slddrw') return { kind: 'picture', picture: await readPreviewImage(buffer) };
-        return readSolidWorksFile(buffer, { part: sibling, status: progress });
+        return orWithCadmpeg(() => readSolidWorksFile(buffer, { part: ctx.sibling, status: ctx.progress }), ctx, { buffer, name, format: 'sldprt', label: 'SolidWorks' });
     },
 };

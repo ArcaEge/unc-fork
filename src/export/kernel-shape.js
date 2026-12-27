@@ -1,5 +1,5 @@
 // A body's exact shape, from the numbers sabShape and parasolidShape give, as
-// step.js takes one:
+// solids.js takes one:
 //
 //   vertices  their places
 //   edges     { a, b, curve, from, to }: which vertices it goes between, along

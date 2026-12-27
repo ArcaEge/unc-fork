@@ -21,6 +21,14 @@ jobs:
           node-version: 22
       # rustup reads rust-toolchain.toml for the version and the target.
       - run: rustup toolchain install
+      - run: rustup toolchain install
+        working-directory: cadmpeg
+      # cadmpeg takes an hour or two to build, so what came of it is kept until
+      # something it is built from changes. (A tag finds what main kept.)
+      - uses: actions/cache@v4
+        with:
+          path: src/kernels/cadmpeg
+          key: cadmpeg-${{ hashFiles('cadmpeg/**', 'scripts/*cadmpeg*', 'src/kernels/cadmpeg-modules.js') }}
       - run: npm ci
       - run: npm run build
       # - run: npm test

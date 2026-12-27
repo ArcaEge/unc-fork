@@ -1,0 +1,39 @@
+diff --git a/crates/cadmpeg-codec-iges/src/lib.rs b/crates/cadmpeg-codec-iges/src/lib.rs
+index 9e02d77..fd68862 100644
+--- a/crates/cadmpeg-codec-iges/src/lib.rs
++++ b/crates/cadmpeg-codec-iges/src/lib.rs
+@@ -46,6 +46,9 @@ use cadmpeg_ir::codec::{CodecBackend, Confidence, Decoded, FormatId};
+ use cadmpeg_ir::native::NativeToken;
+ use cadmpeg_ir::ContainerSummary;
+ 
++/// The time a written file gives as its own, in seconds since 1970.
++pub static NOW: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
++
+ const SOURCE_IMAGE_ID: &str = "iges:file:source-image#0";
+ 
+ /// IGES specification version selected for semantic output.
+diff --git a/crates/cadmpeg-codec-iges/src/writer.rs b/crates/cadmpeg-codec-iges/src/writer.rs
+index 8679122..a4e4e1b 100644
+--- a/crates/cadmpeg-codec-iges/src/writer.rs
++++ b/crates/cadmpeg-codec-iges/src/writer.rs
+@@ -8551,7 +8551,7 @@ fn encode_file(
+     restated: &source_global::GlobalRestatement,
+     losses: &mut Vec<LossNote>,
+ ) -> Result<Vec<u8>, CodecError> {
+-    let generation_timestamp = generation_timestamp(SystemTime::now(), version)?;
++    let generation_timestamp = generation_timestamp(now(), version)?;
+     let maximum_coordinate = generated_maximum_coordinate(entities);
+     let global = generated_global(
+         version,
+@@ -8797,6 +8797,11 @@ fn generated_entity_coordinate_bound(entity: &Entity) -> Option<f64> {
+         .or(Some(0.0))
+ }
+ 
++/// A browser's WebAssembly has no clock, so the page says what time it is.
++fn now() -> SystemTime {
++    UNIX_EPOCH + std::time::Duration::from_secs(crate::NOW.load(std::sync::atomic::Ordering::Relaxed))
++}
++
+ fn generation_timestamp(
+     now: SystemTime,
+     version: crate::IgesVersion,

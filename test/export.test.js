@@ -75,7 +75,7 @@ test('writes a rod swept, spun and offset as the solid it is', async () => {
     const slim = { kind: 'cone', centre: [0, 0, 0], axis: [0, 0, 1], major: [0.75, 0, 0], sine: 0, cosine: 1, ratio: 1 };
     for (const [surface, entity] of [
         [{ kind: 'swept', curve: circle(0), along: [0, 0, 1] }, 'SURFACE_OF_LINEAR_EXTRUSION'],
-        [{ kind: 'spun', curve: line, point: [0, 0, 0], axis: [0, 0, 1] }, 'SURFACE_OF_REVOLUTION'],
+        [{ kind: 'spun', curve: line, point: [0, 0, 0], axis: [0, 0, 1] }, 'CYLINDRICAL_SURFACE'],
         [{ kind: 'offset', under: slim, distance: 0.25 }, 'OFFSET_SURFACE'],
     ]) {
         const shape = cylinder();
@@ -136,15 +136,15 @@ test('writes a ball with a hole in its side as more than the hole', async () => 
     near(back.properties(all(back)).volume, (4 * Math.PI) / 3 - (Math.PI * 0.4 ** 2 * 2.6) / 3, 0.1);
 });
 
-test('says how closely each part fits, where its file does', async () => {
+test('says how closely a design fits, where its file does', async () => {
     const design = await unc.open(new Blob([stlBox([1, 1, 1])]), { name: 'box.stl' });
     const rod = (name, loose) => ({ name, bodies: [giveExact({ name, triangles: drum() }, async () => ({ ...cylinder(), ...(loose ? { loose } : {}) }))] });
     const stated = async (parts) => [...(await (await design.export(parts, 'step')).blob.text()).matchAll(/LENGTH_MEASURE\(([^)]*)\)/g)].map((found) => Number(found[1]));
     assert.deepEqual(await stated([rod('Rod')]), [0.001]);
     // A little over what the file says, in millimetres.
-    const [whole, part] = await stated([rod('Rod', 0.01)]);
-    assert.equal(whole, 0.001);
-    near(part, 0.105, 0.006);
+    const loose = await stated([rod('Rod', 0.01), rod('Exact')]);
+    assert.equal(loose.length, 1);
+    near(loose[0], 0.105, 0.006);
 });
 
 // Where a spline surface of weighted points is at the start of both ways round.
@@ -359,9 +359,10 @@ test('writes a part that is there several times once, and places it', async () =
     const made = await design.export(parts, 'step');
     const text = await made.blob.text();
     const count = (entity) => text.match(new RegExp(`[= ]${entity}\\(`, 'g'))?.length || 0;
-    assert.equal(count('CYLINDRICAL_SURFACE'), 1);
-    assert.equal(count('CLOSED_SHELL'), 2);
-    // One product for each name and colour, and one for the whole.
+    // One for each name and colour, with a shape of its own, and one for the
+    // whole.
+    assert.equal(count('CYLINDRICAL_SURFACE'), 3);
+    assert.equal(count('CLOSED_SHELL'), 6);
     assert.equal(count('PRODUCT'), 4);
     assert.equal(count('NEXT_ASSEMBLY_USAGE_OCCURRENCE'), 4);
     assert.deepEqual([count('STYLED_ITEM'), count('COLOUR_RGB')], [6, 3]);

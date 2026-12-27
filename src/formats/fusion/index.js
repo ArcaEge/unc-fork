@@ -13,6 +13,7 @@
 // rather than failing. It needs no page, so it can run outside a browser.
 
 import { later } from '../../core/background.js';
+import { orWithCadmpeg } from '../../core/instead.js';
 import { pace } from '../../core/pace.js';
 import { listZip, unzipEntry } from '../../core/zip.js';
 import { entryEnding } from './bytes.js';
@@ -84,9 +85,12 @@ export const fusion = {
         '.f3d': { label: 'Fusion', tier: 'native' },
         '.f3z': { label: 'Fusion', tier: 'native' },
     },
-    async open({ buffer }, { progress, signal, remember, remembers } = {}) {
-        const design = withHistory(await readFusionFile(buffer, { progress, signal, remember: remembers ? remember : null }));
-        later((left) => getReady(design, left), signal);
-        return design;
+    async open({ buffer, name }, ctx) {
+        const { progress, signal, remember, remembers } = ctx;
+        return orWithCadmpeg(async () => {
+            const design = withHistory(await readFusionFile(buffer, { progress, signal, remember: remembers ? remember : null }));
+            later((left) => getReady(design, left), signal);
+            return design;
+        }, ctx, { buffer, name, format: 'f3d', label: 'Fusion' });
     },
 };

@@ -5,17 +5,18 @@ src/
   index.js      createUnc and open: picks the format, runs it, finishes the design
   kit.js        what plugins build with
   core/         download, zip, names, progress, errors, timeline steps, workers
-  kernels/      loads unc.wasm and passes numbers in and out of it
+  kernels/      loads unc.wasm and cadmpeg's modules, and passes numbers in and out of them
   occt/         OpenCascade in a worker, for FreeCAD, STEP, IGES and BREP
   assembly/     joints and dragging
   measure/      curves, faces, distances, mass
-  export/       writes bodies as STEP, 3MF and STL
+  export/       writes bodies as 3MF and STL, and through cadmpeg as the rest
   formats/      one folder for each kind of file
 crates/
   geometry/     surfaces, meshing a face, bodies from triangles, distances
   fusion/       Fusion's exact shapes and their history
   parasolid/    Parasolid files, and SolidWorks' exact shapes and their history
   wasm/         the functions JavaScript calls; everything above in one module
+cadmpeg/        cadmpeg's readers and writers as modules of their own
 types/          the public API's types, written by hand
 ```
 
@@ -43,6 +44,21 @@ JavaScript reads the containers and the text; Rust does the arithmetic on exact 
 
 The module takes `sin`, `cos` and the rest from JavaScript, and the code keeps its sums in a fixed order, so the same file gives the same triangles everywhere, to the last bit. That is what makes it possible to check a change by comparing results.
 
+## cadmpeg
+
+[cadmpeg](https://github.com/cadmpeg/cadmpeg) reads and writes many CAD programs' files through one description of a design, CADIR. `cadmpeg/` makes WebAssembly modules of it. All of it at once would be 150 MB, so each has only what one format, or a few small ones, need to be read or written (`src/kernels/cadmpeg-modules.js`), and is only fetched for a file or an export that asks for it. It works in a worker, which ends when it is done, as WebAssembly never gives memory back (`src/kernels/cadmpeg-room.js`).
+
+- Writing: `export/solids.js` turns a body into a flat list of numbers, `cadmpeg/src/solid.rs` makes a CADIR document of those, and one of cadmpeg's writers makes the file. Change the two together. Most formats are stricter than STEP: `plain.js` gives them a shape for each solid, with fewer kinds of surface, and `seams.js`, `cadmpeg/src/images.rs` and `seam.rs` give FreeCAD and Rhino what they want where a surface meets itself. A body that a writer refuses, or leaves a face out of, is written again with flat faces, so that none is ever missing (`export/cadmpeg.js`).
+- Reading: `cadmpeg/src/read.rs` says what a file holds and meshes a body at a time, and `src/formats/cadmpeg/` makes a design of that. A body's exact shape comes as the numbers that `export/kernel-shape.js` takes (`shape.rs`), so it is placed and exported like any other's. cadmpeg is also tried on a SolidWorks or Fusion file that unc's own reader can't draw (`core/instead.js`).
+
+`scripts/build-cadmpeg.mjs` says which commit of cadmpeg is built, and `cadmpeg/patches/` has what is changed in it:
+
+- `clock.patch`: the page says what time it is, as WebAssembly has no clock
+- `no-json.patch`: the JSON reader for every kind of record, half of a module's size, is left out
+- `step-shapes.patch`: a ball whose edge is only its seam keeps its surface, and a body's colour is put on the body rather than on each of its faces
+- `freecad-curves.patch`: FreeCAD's files have the curves on surfaces that it needs to draw them, and the empty lines it skips
+- `rhino-joined.patch`: an edge made of several curves, in a Rhino file, lies on one
+
 ## Workers
 
 Fusion's and SolidWorks' histories are read in workers, since one state can take seconds. `core/worker-client.js` is the page's side of it. Where there are no workers (Node), the same code runs in place.
@@ -51,7 +67,7 @@ A Fusion design has a crew of its own (`formats/fusion/crew.js`). One worker rea
 
 ## Exact shapes in an export
 
-A body doesn't carry its exact shape, since it is only wanted when it is exported. A format that can read one says how with `giveExact(body, read)`, or `exactFrom(design, read)` for every finished body (`core/exact.js`). Fusion's comes from the worker that has the history (`Sab::shape` in `crates/fusion/src/shape.rs`), as numbers that `export/kernel-shape.js` turns into the shape `export/step.js` writes: vertices, edges with their curves, and shells of faces with their surfaces. SolidWorks' comes the same way from the part's Parasolid history (`crates/parasolid/src/shape.rs`). A curve where two surfaces meet, and a fillet's surface, have no formula there, so points are put on them exactly (`level.rs`) and a spline goes through those. A finished part is drawn from SolidWorks' own mesh, so its shape is only used where it holds as much in the same place (`core/mass.js`): the mesh may be of another configuration. FreeCAD's is read from OpenCascade's text (`formats/freecad/brep-shape.js`). `export/step.js` writes some surfaces another way than they are given, because OpenCascade reads those wrong: an offset of a surface that closes becomes a spline, and a ball with only holes in it has its axis through one. A body whose edges only fit loosely says by how much (`loose`), and its part states that as its accuracy. A shape that can't be read or written in full is made of flat faces instead, from the mesh (`export/facets.js`).
+A body doesn't carry its exact shape, since it is only wanted when it is exported. A format that can read one says how with `giveExact(body, read)`, or `exactFrom(design, read)` for every finished body (`core/exact.js`). Fusion's comes from the worker that has the history (`Sab::shape` in `crates/fusion/src/shape.rs`), as numbers that `export/kernel-shape.js` turns into the shape that is exported: vertices, edges with their curves, and shells of faces with their surfaces. SolidWorks' comes the same way from the part's Parasolid history (`crates/parasolid/src/shape.rs`). A curve where two surfaces meet, and a fillet's surface, have no formula there, so points are put on them exactly (`level.rs`) and a spline goes through those. A finished part is drawn from SolidWorks' own mesh, so its shape is only used where it holds as much in the same place (`core/mass.js`): the mesh may be of another configuration. FreeCAD's is read from OpenCascade's text (`formats/freecad/brep-shape.js`). `export/solids.js` gives some surfaces another way than they are given, because OpenCascade reads those wrong: an offset of a surface that closes becomes a spline, and a ball with only holes in it has its axis through one. A body whose edges only fit loosely says by how much (`loose`), and its part states that as its accuracy. A shape that can't be read or written in full is made of flat faces instead, from the mesh (`export/facets.js`).
 
 A part's shape is written once however often it is there. `export/same.js` tells whether two parts are the same: one shape read twice has its points, directions and numbers in the same order, so three points far from each other give the move between them, and all the rest have to agree with it to a hundred-thousandth of a millimetre. A mirror image is another shape. Parts that differ only in names or colours are products of their own with the same shells.
 

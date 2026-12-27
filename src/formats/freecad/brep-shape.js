@@ -1,4 +1,4 @@
-// The exact shape in OpenCascade's BREP text, as export/step.js takes one
+// The exact shape in OpenCascade's BREP text, as export/solids.js takes one
 // (export/kernel-shape.js says what that is). brep-text.js reads the same
 // files' edges for drawing.
 //

@@ -69,6 +69,31 @@ Which way is up is guessed as for STEP.
 
 Not read: files from versions of Parasolid older than 7, and faces that are meshes rather than surfaces (what newer programs make of a scan or a lattice), which are left out. A body with nothing else is named in `hiddenBodies`.
 
+## Other CAD programs, through cadmpeg
+
+[cadmpeg](https://github.com/cadmpeg/cadmpeg) reads these (`src/formats/cadmpeg/`). They are finished shapes as the program saved them, with names, colours and the assembly tree where cadmpeg knows them, and no timeline or sketches. Parts that lie in files of their own are read when they are beside the assembly, and named in `references` when they aren't.
+
+| Program | Files | |
+| --- | --- | --- |
+| Inventor | `.ipt` `.iam` | |
+| CATIA | `.CATPart` | |
+| NX, Creo | `.prt` | told apart by how the file starts; Creo adds a number, as in `.prt.5` |
+| Solid Edge | `.par` `.psm` `.asm` `.dft` | |
+| Rhino | `.3dm` | surfaces, solids and meshes |
+| Alibre Design | `.AD_PRT` `.AD_ASM` | |
+| IronCAD | `.ics` | |
+| Shapr3D | `.shapr` | |
+| Onshape | `.onshape-bundle` | |
+| SolidCraft | `.solidcraft` `.sc` | |
+| ACIS | `.sat` `.sab` `.smt` `.smb` | |
+| Creo View, eDrawings | `.pvz`, `.eprt` `.easm` `.edrw` | |
+| OpenUSD | `.usd` `.usda` `.usdc` `.usdz` | meshes |
+| STEP, packed | `.stpz` `.stpA` | |
+
+How much of a file cadmpeg knows differs with the program and its version. Faces it can't draw are left out and counted in `details`.
+
+Of others it can so far only tell what they are, and for some find the picture saved in them: JT, 3DXML, SketchUp, PRC, Revit, DWG, ZW3D and Vectorworks. Such a file opens as a design with no bodies, with `picture` and a `note` that says so, or fails with that note where it has no picture.
+
 ## STL: `.stl`
 
 Text or binary. Faces and edges are found from the triangles, up to 400,000 of them. Taken as millimetres, as slicers do.

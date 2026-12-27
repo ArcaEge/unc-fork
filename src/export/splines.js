@@ -256,6 +256,28 @@ export function helixSurface(helix, rings) {
 const ROUND = [[1, 0], [1, 1], [0, 1], [-1, 1], [-1, 0], [-1, -1], [0, -1], [1, -1], [1, 0]];
 const CORNER = Math.SQRT1_2;
 
+export const roundSpline = ({ centre, major, minor }) => ({
+    kind: 'spline',
+    degree: 2,
+    knots: [0, 0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 4],
+    points: ROUND.map(([a, b], k) => [...add(centre, add(scale(major, a), scale(minor, b))), k % 2 ? CORNER : 1]),
+});
+
+// A spline turned once round an axis.
+export function spunSurface({ curve, point, axis }) {
+    const n = unit(axis);
+    return {
+        degrees: [2, curve.degree],
+        knots: [[0, 0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 4], curve.knots],
+        points: ROUND.map(([a, b], k) => curve.points.map((p) => {
+            const out = sub(p, point);
+            const foot = add(point, scale(n, dot(out, n)));
+            const x = sub(p, foot);
+            return [...add(foot, add(scale(x, a), scale(cross(n, x), b))), k % 2 ? CORNER * p[3] : p[3]];
+        })),
+    };
+}
+
 // A spline moved along a line, as far as `points` go and a little more.
 export function sweptSurface({ curve, along }, points) {
     const way = unit(along);

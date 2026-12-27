@@ -1,0 +1,4 @@
+# No format here needs random numbers (only encrypted zips do), and a browser
+# gives them through wasm-bindgen, which this module has none of.
+[target.wasm32-unknown-unknown]
+rustflags = ["--cfg", 'getrandom_backend="unsupported"']
