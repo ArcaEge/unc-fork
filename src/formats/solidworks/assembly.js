@@ -10,6 +10,7 @@ import { jointsOf, readMates } from './mates.js';
 import { unescape } from '../../core/names.js';
 import { cross, dot, length } from '../../core/vectors.js';
 import { attributes, find, listSections, section, strings } from './sections.js';
+import { addSketches, movedSketch } from './sketches.js';
 
 // A component's place as SolidWorks writes it: a 4×4 matrix by rows, its
 // rotation in the first three rows and its offset in the last, in metres.
@@ -72,7 +73,17 @@ export async function readSolidWorksAssembly(buffer, { part = null, status = () 
     const xml = keywords ? new TextDecoder().decode(keywords) : '';
     const name = xml.match(/<Keywords\b[^>]*\bName="([^"]*)"/)?.[1];
 
-    const components = [{ name: null, bodies: [], sketches: [], hidden: [] }];
+    const timeline = readFeatures(xml);
+    const components = [{ name: null, bodies: [], sketches: await addSketches(sections, xml, timeline), hidden: [] }];
+    // The sketches of each part, which only its own file has. The timeline is
+    // the assembly's and finds a sketch by its name, so a part's sketch of the
+    // same name as one of those says which part it is in.
+    const taken = new Set(timeline.filter((step) => step.sketch).map((step) => step.name));
+    const sketched = new Map();
+    const sketchesOf = (file, partSections, words) => {
+        if (!sketched.has(file)) sketched.set(file, addSketches(partSections, words, readFeatures(words)));
+        return sketched.get(file);
+    };
     let drawn = 0;
     const exactly = partShapes();
     for (const reference of references) {
@@ -112,7 +123,12 @@ export async function readSolidWorksAssembly(buffer, { part = null, status = () 
                 const partSections = listSections(new Uint8Array(partBuffer));
                 const partLists = await section(partSections, 'Contents/DisplayLists');
                 const partWords = await section(partSections, 'swXmlContents/KeyWords');
-                material = partWords ? materialOf(new TextDecoder().decode(partWords)) : null;
+                const words = partWords ? new TextDecoder().decode(partWords) : '';
+                material = partWords ? materialOf(words) : null;
+                component.sketches = (await sketchesOf(file, partSections, words)).map((sketch) => ({
+                    ...movedSketch(sketch, matrix),
+                    name: taken.has(sketch.name) ? `${sketch.name} (${component.label})` : sketch.name,
+                }));
                 const partFaces = partLists ? readFaces(partLists) : [];
                 const own = new Set(partLists ? appearances(partLists).map((m) => m.name) : []);
                 const added = marks.find((m) => !own.has(m.name));
@@ -164,7 +180,7 @@ export async function readSolidWorksAssembly(buffer, { part = null, status = () 
         unit,
         details,
         components,
-        timeline: readFeatures(xml),
+        timeline,
         hiddenBodies: [],
         // Z up, like parts.
         upAxis: 'z',

@@ -23,7 +23,7 @@ for (const component of design.components) {
 | --- | --- |
 | Fusion `.f3d` `.f3z` | bodies, components, sketches, timeline, rollback |
 | FreeCAD `.FCStd` | bodies, sketches, features, rollback, joints |
-| SolidWorks `.SLDPRT` `.SLDASM` `.SLDDRW` | bodies, assemblies, mates, features, rollback; a drawing's saved picture |
+| SolidWorks `.SLDPRT` `.SLDASM` `.SLDDRW` | bodies, assemblies, mates, sketches, features, rollback; a drawing's saved picture |
 | STEP, IGES, BREP | bodies and the assembly tree |
 | Parasolid `.x_t` `.x_b` | bodies and the assembly tree |
 | STL, 3MF, OBJ, PLY, glTF `.glb` | meshes, with colours where there are any |

@@ -36,6 +36,8 @@ unc is GPL-3.0 (see LICENSE). These parts came from elsewhere.
 
 **Parasolid's base schema** (`src/kernels/parasolid-schema.js`): the field list of the published schema 13006, taken from the copy in the MIT-licensed ps-parser project.
 
+**SolidWorks' sketches** (`src/formats/solidworks/sketches.js` and the sketches in `docs/formats/solidworks.md`): how a sketch's records are laid out was first read in the format notes of the [cadmpeg](https://github.com/cadmpeg/cadmpeg) project (`docs/formats/sldprt.md`, CC BY 4.0), then checked on files and written here in other words. None of its code is used.
+
 **FreeCAD's material list** (`src/formats/freecad/materials.js`): names and densities from the material cards in the FreeCAD repository.
 
 **occt-import-js** isn't part of the package. It is OpenCascade compiled to WebAssembly, LGPL-2.1, and is fetched from `occtBase` when a FreeCAD, STEP, IGES or BREP file is opened.

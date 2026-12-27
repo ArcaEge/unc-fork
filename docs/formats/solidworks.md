@@ -41,6 +41,7 @@ The file also has short records about its sections with the same marker and name
 | `Contents/DisplayLists` | the meshes and their appearances |
 | `Contents/Config-0-Partition` | the exact shapes, as Parasolid, with their history. Parts only, as a rule |
 | `swXmlContents/KeyWords` | XML: the features, their dimensions, the material |
+| `Contents/Config-0-ResolvedFeatures` | every feature in full. Only the sketches' curves are read |
 | `swXmlContents/Features` | XML too. Not used |
 | `docProps/ISolidWorksInformation.xml` | title, author, dates, units |
 | `docProps/custom.xml` | the custom properties |
@@ -51,7 +52,7 @@ The file also has short records about its sections with the same marker and name
 
 `Config-0` is the first configuration. Others have the same sections with their own number (inferred, unc only reads the first).
 
-Met in every file and not decoded: `Preview`, `Contents/Config-0-ResolvedFeatures`, `Contents/Config-0`, `Contents/Config-0-LWDATA`, `Contents/Config-0-ModelHeader`, `Contents/Config-0-GhostPartition`, `Contents/Definition`, `Contents/CMgr`, `Contents/CMgrHdr2`, `Contents/CnfgObjs`, `Contents/CusProps`, `Contents/OleItems`, `Contents/PMISemanticDataDB`, `Contents/eModelLic`, `Header2`, `ModelStamps`, `ThirdPtyStore/VisualStates`, and `Biography` and `History` in a folder named `_MO_VERSION_` and a number. The names suggest that the full definition of each feature is in `ResolvedFeatures`, which also has small Parasolid transmits in it.
+Met in every file and not decoded: `Preview`, `Contents/Config-0`, `Contents/Config-0-LWDATA`, `Contents/Config-0-ModelHeader`, `Contents/Config-0-GhostPartition`, `Contents/Definition`, `Contents/CMgr`, `Contents/CMgrHdr2`, `Contents/CnfgObjs`, `Contents/CusProps`, `Contents/OleItems`, `Contents/PMISemanticDataDB`, `Contents/eModelLic`, `Header2`, `ModelStamps`, `ThirdPtyStore/VisualStates`, and `Biography` and `History` in a folder named `_MO_VERSION_` and a number.
 
 ## Meshes
 
@@ -114,6 +115,72 @@ A feature's `<Dimension Name="D1">` has its value as SolidWorks shows it, units 
 The material is the `Material` of the element with the type `ConfigurationManager`. `Material <not specified>` means that there is none.
 
 What a feature's dialog holds beyond that (which faces, which end condition, which direction) isn't in the XML.
+
+## Sketches
+
+`Contents/Config-0-ResolvedFeatures` is one long MFC archive (`CArchive`) with every feature in it, objects inside objects, with no lengths to skip by. To walk it, every class would have to be known. The sketches can be picked out without that. Numbers are little-endian and lengths in metres.
+
+**Where a feature starts.** Its name is a marked string (see above), and the `u32` 8 bytes after the end of the name is its `id` in `KeyWords`. Look for marked strings whose text and id are both those of an element there. Take all elements with a name, folders and planes too, but not the `Configuration`, whose id is 0: its name turns up inside other features. A feature goes on to where the next one starts.
+
+**The records of a sketch.** In a sketch come first its points, then its curves, each a record with the same start:
+
+| At | Type | What |
+| --- | --- | --- |
+| +0 | | `ff ff`, `u16` 0x1f or 7, a byte |
+| +5 | `i32` | -1, then two `u16` |
+| +13 | `f32` | -1 |
+| +17 | | a `u32` and four `u16`, not needed |
+| +29 | `u16` | 1 for a curve that bounds the profile, else 0 |
+| +31 | `f32` | -1 |
+| +35 | `u16` | 0. Anything else is an object, written here: what the point or curve was projected from. All that follows is moved on by its length, which isn't given |
+| +37 | `u16` | flags: 1 for a helper that SolidWorks doesn't show, 8 for construction |
+| +39 | | 9 bytes |
+| +48 | `f64` | 1 |
+| +56 | | 8 zeros, from version 11000 (SolidWorks 2018) on. Not there before that |
+| +64 | | the point or curve |
+
+The `u32` **14 bytes before the first record** is the number of points. That many records are points, and the rest are curves. Curves name points by their number, from 0. A point projected from outside has a number too, even where its place can't be read. Between records are ten bytes and lists of what refers to what, so the next record is found by searching for its start. After an object at +35, search for the `f64` 1.
+
+**A point** is a `u16` of flags, then x and y as `f64`, and z too unless flag 0x10 is set. A sketch that isn't a 3D sketch has z 0.
+
+**A curve**, from the start of its own data:
+
+| At | Type | What |
+| --- | --- | --- |
+| +0 | `u16`, `u16` | the points at its start and end |
+| +4 | `u32` | |
+| +8 | `f64` | -1 |
+| +16 | | what kind it is, and the rest of it: |
+
+- **line**: `u16` 0
+- **arc**: `i32` 1 when it goes anticlockwise from start to end, -1 when clockwise. `u16` the point at its centre. Four `i32` of -2. A whole circle has the same point as start and end
+- **ellipse**, or part of one: `i32` 1 or -1 as for an arc, `u16` its centre, four `u16` for the ends of its axes in order round it
+- **parabola**: `u32` its focus, `u32` its vertex, two `i32` of -2
+- **spline**: `u32` 2, `u16` its degree plus one, an object header, `u16` how many points it goes through, and 12 bytes for each: a `u16` with its top bit set, the `u16` number of the point, `i32` -1, `u32` 0. Then, 86 bytes on, a `u32` count and that many `f64` knots, and a `u32` count and that many poles, each x, y and z as `f64`
+
+A **slot** has a record too, among the curves, but isn't one. Where a curve's data would be, it has six references of 12 bytes (two `u16`, `i32` -1, `u32` 0) to the two lines and two arcs round it and their centres. Those lines and arcs have records of their own.
+
+**The plane** comes some way after the last curve, as a frame: a byte that is 1 when it is turned and 0 when it isn't, nine `f64` of rotation by rows if it is, three `f64` of offset, and `f64` 1. After the frame come either
+
+- three zeros, or
+- `00 01 00`, a second frame, which is the face that the sketch was drawn on, and one zero
+
+and then a `u32` of 2 to 4 and four bytes that are `ff` but for the lowest bits. Take the first place after the last curve that reads so in full, as a frame that isn't turned is too little to go by alone. With the rotation *R* and the offset *t*, the point *s* of the sketch is in the part at
+
+```
+p = R (s - t)
+```
+
+A sketch that several features use is in `KeyWords` again for each of them, as `Sketch1<2>` and so on. Its curves are only written once, under the first.
+
+unc draws no curve that doesn't add up: an arc's ends must be equally far from its centre, an ellipse's and a parabola's on the curve, and a spline must go through its points. What fails is counted and the count is shown with the sketch. Construction, helpers and projected edges are left out.
+
+What is less certain:
+
+- the shorter record from before SolidWorks 2018 and splines are from cadmpeg's notes (see the end of this page), and were only tried on made-up data
+- some splines are said to have their poles in other coordinates, with a Parasolid transmit of the curve after them. They fail the check above
+- an arc in a 3D sketch doesn't say which way it is turned, so it isn't drawn
+- text and style splines (kind `0x40`) have records like a curve's. They are counted as not read
 
 ## About the file
 
@@ -240,11 +307,13 @@ SolidWorks itself draws with Y up, and its coordinates are used as they are. unc
 - The section names are readable once their halves are swapped, and Deflate data says by itself whether it was cut in the right place.
 - The blocks of the display lists show in any part with a few flat faces: a small count, that many small numbers, and then floats that make sense in metres.
 - The GUID in `Partition` is followed by zlib headers (`78 01`), and what comes out starts `PS` and names itself as a transmit.
+- The layout of a sketch's records was first read in the format notes of [cadmpeg](https://github.com/cadmpeg/cadmpeg) (`docs/formats/sldprt.md`, CC BY 4.0), and then checked on parts from SolidWorks 2018 to 2026: every curve joins up with the next, and the outline of an extrusion lies on the faces that it made. The plane was picked out of the frames that follow the curves in the same way.
 - The finished bodies in the partition are checked against the mesh in the display lists by volume and centre.
 
 ## What isn't known
 
-- the layout of `ResolvedFeatures`, and so what a feature was made from
+- the layout of `ResolvedFeatures` outside the sketches, and so what a feature was made from
+- a sketch's relations and dimensions, other than the values in `KeyWords`
 - which component is fixed
 - mates other than the four, their limits, and gear or belt mates
 - the true colours of library appearances

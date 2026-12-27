@@ -1,5 +1,7 @@
 // Small files made up for the tests, so no real design is kept in the repo.
 
+import { deflateRawSync } from 'node:zlib';
+
 const text = (string) => new TextEncoder().encode(string);
 const joined = (parts) => {
     const out = new Uint8Array(parts.reduce((sum, part) => sum + part.length, 0));
@@ -339,9 +341,68 @@ const numbersOf = (kind, values) => new Uint8Array(kind.from(values).buffer);
 // where it is and, when it is turned, the rows of how: `turn`. Then what is mated,
 // a point and a direction.
 export function mateList(mates) {
-    const marked = (text) => joined([new Uint8Array([0xff, 0xfe, 0xff, text.length]), numbersOf(Uint16Array, [...text].map((c) => c.charCodeAt(0)))]);
     const side = ({ name, turn = null, offset }) => [marked(`${name}@Assem1`), new Uint8Array(8), new Uint8Array([turn ? 1 : 0]), numbersOf(Float64Array, [...(turn || []), ...offset, 1])];
     return joined(mates.flatMap(({ name, a, b, point, direction, radius = 0 }) => [
         marked(name), new Uint8Array(30), ...side(a), new Uint8Array(40), numbersOf(Float64Array, [...point, ...direction, radius]), new Uint8Array(40), ...side(b), new Uint8Array(60),
     ]));
 }
+
+// A string as SolidWorks marks one.
+export const marked = (name) => joined([new Uint8Array([0xff, 0xfe, 0xff, name.length]), numbersOf(Uint16Array, [...name].map((c) => c.charCodeAt(0)))]);
+const i32 = (...values) => numbersOf(Int32Array, values);
+const u16 = (...values) => numbersOf(Uint16Array, values);
+const f32 = (...values) => numbersOf(Float32Array, values);
+const f64 = (...values) => numbersOf(Float64Array, values);
+
+// A SolidWorks part's Contents/Config-0-ResolvedFeatures, with only what is
+// read of it. Each of `features` has an `id` and a `name`; a sketch has `points`
+// ([x, y] in metres), `curves` and a `plane` ({ turn, offset, face }). A curve
+// has the numbers of its ends, `a` and `b`, the bytes that say its `kind`, and
+// maybe `flags`. One with an `outside` was projected in. `old` leaves out
+// what SolidWorks 2018 added.
+export function resolvedFeatures(features, { old = false } = {}) {
+    const record = (body, { flags = 4, profile = 0, outside = null } = {}) => joined([
+        new Uint8Array([0xff, 0xff, 0x1f, 0, 3]), i32(-1), u16(0xffff, 0xffff), f32(-1), i32(0), u16(0, 4, 2, 1, profile), f32(-1),
+        outside || u16(0), u16(flags), new Uint8Array(9), f64(1), new Uint8Array(old ? 0 : 8), body,
+    ]);
+    const frame = ({ turn = null, offset = [0, 0, 0] }) => [new Uint8Array([turn ? 1 : 0]), f64(...(turn || []), ...offset, 1)];
+    return joined(features.flatMap(({ id, name, points, curves = [], plane = {} }) => [
+        new Uint8Array(20), marked(name), new Uint8Array(8), i32(id), new Uint8Array(40),
+        ...(points ? [
+            i32(points.length), new Uint8Array(10),
+            ...points.flatMap((point) => [record(joined([u16(0x1e), f64(...point), new Uint8Array(40)])), new Uint8Array(10)]),
+            ...curves.flatMap(({ a, b, kind, flags, outside, body }) => [
+                record(body || joined([u16(a, b), i32(1), f64(-1), kind]), { flags, outside, profile: 1 }), new Uint8Array(10),
+            ]),
+            new Uint8Array(200), ...frame(plane), ...(plane.face ? [new Uint8Array([0, 1, 0]), ...frame(plane.face), new Uint8Array(1)] : [new Uint8Array(3)]),
+            i32(2, -1), new Uint8Array(30),
+        ] : []),
+    ]));
+}
+// What says a curve's kind.
+export const sketchCurve = {
+    line: () => new Uint8Array(12),
+    arc: (centre, sense = 1) => joined([i32(sense), u16(centre), i32(-2, -2, -2, -2)]),
+    ellipse: (centre, ends, sense = 1) => joined([i32(sense), u16(centre, ...ends), new Uint8Array(16)]),
+    parabola: (focus, vertex) => joined([i32(focus, vertex, -2, -2)]),
+    // `through` are the numbers of its points.
+    spline: (degree, through, knots, poles) => joined([
+        i32(2), u16(degree + 1, 0x8123, through.length), ...through.map((k) => joined([u16(0x8456, k), i32(-1, 0)])), new Uint8Array(86),
+        i32(knots.length), f64(...knots), i32(poles.length), f64(...poles.flat()), i32(0),
+    ]),
+    // The record of a slot, which only refers to the curves round it.
+    slot: () => joined([new Uint8Array(8), ...[0, 1, 2, 3, 4, 5].map((k) => joined([u16(0x80bc, k), i32(-1, 0)]))]),
+};
+
+// A SolidWorks file of these sections, each { name: bytes or text }.
+export function solidworksFile(sections) {
+    return joined([new Uint8Array([1, 2, 3, 4, 0, 0, 0, 4]), ...Object.entries(sections).map(([name, data]) => {
+        const bytes = typeof data === 'string' ? text(data) : data;
+        const packed = deflateRawSync(bytes);
+        return joined([new Uint8Array([0x14, 0, 6, 0, 8, 0]), i32(0, 0, packed.length, bytes.length, name.length), text(name).map((c) => (c << 4) | (c >> 4)), packed]);
+    })]);
+}
+// Faces as SolidWorks draws them, each a strip of triangles, in metres.
+export const displayLists = (strips) => joined(strips.flatMap((points) => [
+    i32(4, 8, 2, 1, points.length), i32(12, 100, 2, points.length), f32(...points.flat()), i32(12, 100, 2, points.length), f32(...points.flatMap(() => [0, 0, 1])),
+]));

@@ -43,9 +43,11 @@ Not read: shapes saved in binary form, and hidden shapes too large to mesh in re
 
 ## SolidWorks: `.SLDPRT`, `.SLDASM`, `.SLDDRW`
 
-Parts have the meshes SolidWorks draws with, a list of features with dimensions, and a Parasolid history (`crates/parasolid`) that rollback uses, and that a STEP export takes its true surfaces and curves from. Assemblies keep a copy of each part's mesh, with positions and mates, and nothing more exact: a STEP export has true surfaces for the parts whose own files are beside the assembly. Drawings only have a saved picture.
+Parts have the meshes SolidWorks draws with, a list of features with dimensions, their sketches' curves, and a Parasolid history (`crates/parasolid`) that rollback uses, and that a STEP export takes its true surfaces and curves from. Assemblies keep a copy of each part's mesh, with positions and mates, and nothing more exact: a STEP export has true surfaces for the parts whose own files are beside the assembly. Drawings only have a saved picture.
 
-Not read: files from SolidWorks 2014 or older, and what a feature's dialog holds beyond names and dimensions. Appearance colours are approximate, since the files name an appearance without giving its colour.
+A sketch is drawn without its construction lines and what is projected into it from outside. A curve that can't be read isn't guessed at: its sketch's step says how many there are. The sketches of an assembly's parts come from the parts' own files, where those are beside it.
+
+Not read: files from SolidWorks 2014 or older, a sketch's text, and what a feature's dialog holds beyond names and dimensions. Appearance colours are approximate, since the files name an appearance without giving its colour.
 
 ## STEP, IGES, BREP: `.step` `.stp` `.igs` `.iges` `.brep` `.brp`
 
