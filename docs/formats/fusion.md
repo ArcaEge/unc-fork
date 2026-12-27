@@ -48,7 +48,7 @@ In that folder:
 | `…/DefaultScene/stream_mesh_000` | the vertices and indices the scene points into |
 | `…/DefaultScene/Fusion_mesh_000` | the same for the packed layout of late 2026 and after |
 | `FusionDesignSegmentType1/BulkStream.dat` | [the design segment](fusion-design.md). In a design first made in an older Fusion the folder is `Design1` |
-| `…/MetaStream.dat` | beside each `BulkStream.dat`: the names and GUIDs of the segment's types, such as the kinds of feature. Not decoded |
+| `…/MetaStream.dat` | beside each `BulkStream.dat`: a directory of that segment: [every class, and where each record is](fusion-design.md#the-directory) |
 | `FusionBrowserSegmentType1/`, `FusionACTSegmentType1/` or `ACT1/` | the browser tree and the change log's segment. Not decoded |
 | `Breps.BlobParts/BREP.<guid>.smb` and `.smbh` | [the exact shapes](fusion-brep.md) |
 | `ProteinAssets.BlobParts/ProteinAsset.<guid>.protein` | [appearances and physical materials](fusion-design.md#appearances-and-materials) |
@@ -255,7 +255,7 @@ Arcs and splines worked out so fill the box the file gives, to within 2%, in eve
 
 A sketch with nothing but its origin point has no `SketchCurve` at all, and is empty in Fusion too.
 
-This is only what a sketch looks like. What it is made from, with its dimensions and constraints, is in the [design segment](fusion-design.md), and only the names and the dimensions there are understood.
+This is only what a sketch looks like. What it is made from, with its constraints and dimensions, is in the design segment, and has [a page of its own](fusion-sketches.md).
 
 ### Hidden things
 
@@ -380,6 +380,6 @@ Dead ends, so nobody has to walk them again:
 
 - the general grammar of `world`: record headers, and most attributes
 - what tells a sketch in its component's coordinates from one in the design's
-- `MetaStream.dat`, the browser and change log segments, and configuration tables
+- the browser and change log segments, and configuration tables
 - packed layouts other than 6 and 7, if there are any
 - drawings (`.f2d`), electronics and manufacturing documents

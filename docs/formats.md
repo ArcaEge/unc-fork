@@ -4,7 +4,7 @@ Each has its own folder in `src/formats/`. What unc reads of each is below. How 
 
 | Page | Files |
 | --- | --- |
-| [Fusion](formats/fusion.md), [its design segment](formats/fusion-design.md) and [its exact shapes](formats/fusion-brep.md) | `.f3d` `.f3z` `.smb` `.smbh` |
+| [Fusion](formats/fusion.md), [its design segment](formats/fusion-design.md), [its sketches](formats/fusion-sketches.md) and [its exact shapes](formats/fusion-brep.md) | `.f3d` `.f3z` `.smb` `.smbh` |
 | [SolidWorks](formats/solidworks.md) | `.SLDPRT` `.SLDASM` `.SLDDRW` |
 | [Parasolid](formats/parasolid.md) and [all its nodes](formats/parasolid-schema.md) | `.x_t` `.x_b` `.xmt_txt` `.xmt_bin` |
 | [FreeCAD](formats/freecad.md) | `.FCStd`, `.brep` as text |

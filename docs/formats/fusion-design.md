@@ -4,7 +4,7 @@
 
 Numbers are little-endian. Lengths are in centimetres, angles in radians, density in kg/m³.
 
-Much of this page is about how to **find** things, because the segment has no directory that is understood, and its layout moves between versions. Where a search has a limit ("within 2000 bytes"), that is the limit unc uses. It has worked, and isn't a rule of the format.
+Beside it is `MetaStream.dat`, which says [where every record is and what class it has](#the-directory). That was worked out after most of this page, and unc doesn't use it yet. Much of the page is therefore about how to **find** things without it, by what the records do. Where a search has a limit ("within 2000 bytes"), that is the limit unc uses. It has worked, and isn't a rule of the format. A new reader should start from the directory and use the searches only for classes that have no GUID below.
 
 ## Records
 
@@ -22,9 +22,9 @@ So a record of class 457 with the id 25 starts
 03 00 00 00  34 35 37  19 00 00 00 00 00 00 00
 ```
 
-Call those first seven bytes a **tag**. "`tag+25`" below is 25 bytes after the first of them. There is no length, so a record ends where the next one starts. To find the records, try every byte for a tag. `03 00 00 00` and three digits can also turn up by chance in the middle of a record, so nothing should break when one of them is not real.
+Call those first seven bytes a **tag**. "`tag+25`" below is 25 bytes after the first of them. The 3 is the length of the class's name, which is a number of three digits. A record has no length, so it ends where the next one starts. Without the directory, try every byte for a tag to find the records. `03 00 00 00` and three digits can also turn up by chance in the middle of a record, so nothing should break when one of them is not real.
 
-**The class numbers differ from file to file.** In one older layout a component is 457, an occurrence 478, a component's list of bodies 471 and its list of sketches 393. Other files number the same classes in their own way. `MetaStream.dat` may say how, but isn't decoded. So a class is found by what its records do, as described for each below.
+**The class numbers differ from file to file.** In one older layout a component is 457, an occurrence 478, a component's list of bodies 471 and its list of sketches 393. Other files number the same classes in their own way. [The directory](#the-directory) gives each number's GUID, which is the same in every file. Without it, a class is found by what its records do, as described for each below.
 
 A class can also have records of several layouts, since a record keeps the format version it was last saved with.
 
@@ -60,6 +60,69 @@ z' = m[8]·x + m[9]·y + m[10]·z + m[11]
 and `m[12]` to `m[15]` are 0, 0, 0, 1. Take sixteen doubles for a placement only when those four are exact, each row's first three have a length of 1 to within 1e-6, and no value is over 1e6. (The [scene's](fusion.md#fields-beside-the-labels) are floats, and column by column.)
 
 To find every placement in a segment, look for the last double, 1.0: 24 zero bytes, six more zeros, then `f0 3f`. The matrix starts 127 bytes before the `3f`.
+
+## The directory
+
+`MetaStream.dat`, beside each `BulkStream.dat`, lists the segment's classes and where each record is. Strings here are a `u32` length and ASCII, unless it says otherwise.
+
+It starts with the segment's type (`FusionDesignSegmentType`, or `Design` in older files), an empty string, and a GUID of 36 characters in UTF-16, all zeros. Then come some numbers, whose count differs between old and new files. In newer ones the segment's type and the name `Fusion` are among them. The easiest way past them is to look for the next `24 00 00 00`, the length of the first class's GUID. The `u32` right before it is how many classes there are.
+
+Each class:
+
+| Type | What |
+| --- | --- |
+| string | its GUID |
+| string | the GUID of the class it builds on, or empty |
+| `u32` | the version its records were written with. It can be 0 |
+| string | the part of Fusion it is from, like `Fusion`, `MSketch`, `Geometry`, `Component` or `Body`. It can be empty |
+| `u32` | how many records it has, often 0 |
+| `u64` each | their ids |
+
+**The first class is number 256, the next 257**, and so on. Those are the three digits in the records' tags.
+
+After the last class:
+
+| Type | What |
+| --- | --- |
+| `u32`, and as many `u64` | ids of records that are probably the ones to start from |
+| `u32`, and as many pairs of `u64` | the first table: an id, and where its record starts in `BulkStream.dat` |
+| `u32`, and as many pairs of `u64` | the second table, laid out the same |
+| `u64` | a number above all ids, probably the next one to give out |
+| 3 bytes | not known |
+| `u32`, and as many strings with a `u32` each | parts of Fusion with their versions |
+
+Every id is in the first table once. An id that is in the second as well has a **second record**, with the same id and another class. That class is always one that the first builds on, at any depth. So some things are written in two pieces: what the class adds itself, and what it has from the class it builds on. A search that takes the first record it meets with some id can get either piece.
+
+A record ends where the next one in either table starts.
+
+All of this was tried on 39 segments with some 280,000 records, of old and new files. Every place in both tables is a tag with the right id, and in the first with the right class too.
+
+### Classes by GUID
+
+Those of sketches are [on their own page](fusion-sketches.md#the-classes). These are the steps that have parameters, by the name in their records and the roles of their parameters. The GUIDs don't depend on the language that Fusion ran in, unlike the names of steps:
+
+| Class GUID | Step |
+| --- | --- |
+| `DD405BC2-D673-44F0-8833-5CB2A1C186C7` | extrude |
+| `E3849A15-2FC6-42A0-AF3A-2F1D7273B406` | revolve |
+| `FCBB1707-4450-46B3-9E65-0F61682EA8CA` | sweep |
+| `A07D5F17-68CB-464D-9935-BF68E98A865F` | fillet |
+| `F757D611-217B-4B72-9C41-B617BDCE43DA` | chamfer |
+| `E8063467-BC05-4688-8196-AECB90F0EFEE` | shell |
+| `F4163A07-9E71-4C46-BD92-ACE5B5B40BED` | draft |
+| `D45FD6C4-161B-4240-BFAC-83A7C2C97A0C` | scale |
+| `584D9526-EF22-4F6F-9FE1-5FCF1F3CE575` | thread |
+| `D087EFE5-2D28-42e6-BB45-61739E7D0204` | offset faces |
+| `C3A9ECCE-7D25-4432-A645-3A0D9687F22A` | emboss |
+| `64E40C8E-E564-469C-8690-5C4E77C1B02C` | move |
+| `04A353F2-AA37-4163-9D4D-A07A7AA9AFA5` | sphere |
+| `D1728651-3640-4CCF-8083-AF7703013978` | mirror |
+| `11F1A5CE-2B57-4476-8480-6994621493C9` | circular pattern (inferred from its parameters) |
+| `B0B3D9E5-1C25-47BC-ABCD-E723F193DF1B` | pattern on a path |
+| `D869265F-F339-4751-A066-91D30F81FF08` | construction plane |
+| `8DFDD543-F823-43AA-BDAF-C638E023F0A0` | joint |
+| `02E8AA49-08B8-439C-A8C7-221BE20143D8` | joint origin |
+| `29098FE8-08FC-4FD8-9D31-42CF164F73EB` | motion link |
 
 ## Components
 
@@ -374,7 +437,7 @@ Roles met often:
 | pattern | `C-Pattern-1-Count`, `C-Pattern-1-Angle`, `R-Pattern-1-uCount` and the like |
 | joint | `alignAngle`, `alignOffsetX`, `alignOffsetY`, `alignOffsetZ`, `RotateAngle`, `RotateMinimum`, `RotateMaximum`, `SlideMinimum`, `SlideMaximum`, `SlideRest` |
 
-Nothing found so far links a parameter to its step, so unc goes by place in the file. A role with `Dimension` in it, or starting `R-Pattern`, `C-Pattern` or `Text ` and a number, goes to the last sketch before it. Any other goes to the last step before it that isn't a sketch. That is right for nearly all modelling steps. It is **known to be wrong for joints**, whose parameters are written somewhere else and so are credited to some other step.
+A parameter's own record [links to its step](fusion-sketches.md#parameters), and that is the way to tell which step it belongs to. unc doesn't use that yet, and goes by place in the file. A role with `Dimension` in it, or starting `R-Pattern`, `C-Pattern` or `Text ` and a number, goes to the last sketch before it. Any other goes to the last step before it that isn't a sketch. That is right for nearly all modelling steps. It is **known to be wrong for joints**, whose parameters are written somewhere else and so are credited to some other step.
 
 ### Names of sketches
 
@@ -492,11 +555,10 @@ Dead ends:
 
 ## What isn't known
 
-- what the class numbers are, other than by finding them in each file
+- which class is what, for most of the GUIDs in the directory
 - the layout of most classes. Well over a hundred appear in a typical design, and about ten are read
 - joints: which parts, axes and limits
-- which step a parameter belongs to, other than by its place in the file
-- what a sketch is made of: its curves come from the scene, and its constraints aren't read
+- some of [what a sketch is made of](fusion-sketches.md#what-isnt-known)
 - the selections behind a step: which edges a fillet is on, or which profile an extrude used
 - user parameters as a table, and configurations
 - whether 5 is really "new component" in an extrude, and whether 3 always reads as "intersect" in Fusion
