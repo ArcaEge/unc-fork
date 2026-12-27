@@ -17,7 +17,7 @@ import { orWithCadmpeg } from '../../core/instead.js';
 import { pace } from '../../core/pace.js';
 import { listZip, unzipEntry } from '../../core/zip.js';
 import { entryEnding } from './bytes.js';
-import { linkTimelines, placeInTimeline, placeReferences, readDesign } from './design.js';
+import { joinParts, linkTimelines, placeInTimeline, placeReferences, readDesign } from './design.js';
 import { brepMesher } from './exact.js';
 import { getReady, withHistory } from './rollback.js';
 
@@ -45,6 +45,7 @@ async function readWith(mesher, buffer, { progress = () => {}, signal } = {}) {
     if (!manifest && !entryEnding(entries, 'Manifest.dat')) throw new Error('not a Fusion design');
     if (!manifest) {
         const design = await readDesign(bytes, pace(new Map([['', bytes.length]]), progress, signal)(''), mesher);
+        joinParts(design);
         placeInTimeline(design);
         return { name: null, references: [], details, ...design };
     }
@@ -69,6 +70,7 @@ async function readWith(mesher, buffer, { progress = () => {}, signal } = {}) {
     // Designs the root references (an assembly built from other designs)
     // are drawn where it places them.
     const placedNames = await placeReferences(design, rootBytes, entries, names, { at, mesher });
+    joinParts(design);
     linkTimelines(design);
     placeInTimeline(design);
     return {

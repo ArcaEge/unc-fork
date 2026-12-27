@@ -95,7 +95,10 @@ export interface Design {
     material?: { kind?: string; density?: number } | null;
     joints?: Joint[];
     grounded?: number[];
-    relations?: { type: string; first: number; second: number; ratio?: number }[];
+    /** Joints that move together, by index: the second goes `ratio` times as far as the first, or `length` for each whole turn of the hinge in a rack or a screw. */
+    relations?: { kind: 'gear' | 'linear' | 'rack' | 'screw' | string; first: number; second: number; ratio?: number; length?: number }[];
+    /** Components that go where another does: [one, the other], by index. */
+    carried?: [number, number][];
     /** The design after its first `count` steps. */
     rollback?(count: number): Promise<Rollback>;
     /** Whether rollback is quick enough to follow a drag. */

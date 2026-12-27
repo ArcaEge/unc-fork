@@ -9,7 +9,8 @@
 // cluster joined to it, directly, through others or by a gear, rack or screw
 // relation (design.relations), moves too so each joint still holds. A joint
 // may have limits ({ turn, slide }, each [min, max] from where it was drawn),
-// and a drag stops where one is reached.
+// and a drag stops where one is reached. design.carried lists components that
+// go where another does ([one, the other], by index), with no joint of their own.
 
 import { add, cross, distance, dot, scale, unit } from '../core/vectors.js';
 import { createSolver, invert, IDENTITY, limitsOf, multiply, past, turnAbout } from './solver.js';
@@ -70,6 +71,7 @@ export function createMechanism(design, { centre = null, size = null } = {}) {
     for (const joint of joints) {
         if (joint.type === 'fastened' && joint.a !== null && joint.b !== null) parent[find(joint.a)] = find(joint.b);
     }
+    for (const [one, other] of design.carried || []) parent[find(one)] = find(other);
     const clusters = new Map();
     components.forEach((_, k) => {
         if (!k) return; // the root component's own bodies stay put

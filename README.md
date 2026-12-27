@@ -21,7 +21,7 @@ for (const component of design.components) {
 
 | Files | What comes out |
 | --- | --- |
-| Fusion `.f3d` `.f3z` | bodies, components, sketches, timeline, rollback |
+| Fusion `.f3d` `.f3z` | bodies, components, sketches, timeline, rollback, joints |
 | FreeCAD `.FCStd` | bodies, sketches, features, rollback, joints |
 | SolidWorks `.SLDPRT` `.SLDASM` `.SLDDRW` | bodies, assemblies, mates, sketches, features, rollback; a drawing's saved picture |
 | STEP, IGES, BREP | bodies and the assembly tree |

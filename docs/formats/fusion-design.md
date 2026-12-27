@@ -4,7 +4,7 @@
 
 Numbers are little-endian. Lengths are in centimetres, angles in radians, density in kg/m³.
 
-Beside it is `MetaStream.dat`, which says [where every record is and what class it has](#the-directory). That was worked out after most of this page, and unc doesn't use it yet. Much of the page is therefore about how to **find** things without it, by what the records do. Where a search has a limit ("within 2000 bytes"), that is the limit unc uses. It has worked, and isn't a rule of the format. A new reader should start from the directory and use the searches only for classes that have no GUID below.
+Beside it is `MetaStream.dat`, which says [where every record is and what class it has](#the-directory). That was worked out after most of this page, and unc only uses it for [joints](fusion-joints.md). Much of the page is therefore about how to **find** things without it, by what the records do. Where a search has a limit ("within 2000 bytes"), that is the limit unc uses. It has worked, and isn't a rule of the format. A new reader should start from the directory and use the searches only for classes that have no GUID below.
 
 ## Records
 
@@ -454,7 +454,7 @@ A sketch's name is its step's name. In the older layout, a component's list of s
 
 ## Joints
 
-Joints are steps in the timeline, with the parameters above. That is all that unc reads. Which parts a joint holds, its axis and its limits are in the segment too, and have [a page of their own](fusion-joints.md). A part that a joint moved is drawn where it ended up, which the [records of places](#where-things-have-been-moved-to) give.
+Joints are steps in the timeline, with the parameters above. Which parts a joint holds, its axis and its limits have [a page of their own](fusion-joints.md). A part that a joint moved is drawn where it ended up, which the [records of places](#where-things-have-been-moved-to) give.
 
 ## Which way is up
 

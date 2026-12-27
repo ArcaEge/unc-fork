@@ -29,6 +29,8 @@ A face is painted with its own appearance, or its body's, or that of the body's 
 
 The timeline follows the list of steps the design keeps, in its order (`inOrder` in `timeline.js`). A name that isn't on that list is part of another step. Rolled back, a component is left out until the step that brings it in.
 
+Joints say which two parts they hold, where, and how far they can move (`joints.js`), and motion links tie joints together. They are found with the directory beside the design segment (`directory.js`), and placed once all linked designs are in, since a joint can reach into one. A part held still in its component goes where that goes. The constraints that newer designs can have beside joints aren't followed.
+
 Which way is up comes from the design's saved front and top views (`readUpAxis` in `names.js`), so a design whose view cube was turned over stands as it does in Fusion.
 
 Not read: designs an assembly links to that aren't in the archive (listed in `references`), and steps the file has merged away (rollback says so in its `note`). Components are always drawn where they end up, so a move or a joint changes nothing when rolled back. A step the file gives no name is called what it does where that is known, and "Unnamed step" where it isn't.
