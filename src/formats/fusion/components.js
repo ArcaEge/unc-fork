@@ -1,8 +1,7 @@
 // The components of a design with more than one, and what each holds.
 
-import { findAscii, findUtf16, isTag, tagsIn, utf16 } from './bytes.js';
+import { findAscii, findUtf16, isTag, readString, tagsIn, utf16 } from './bytes.js';
 import { readIdList } from './names.js';
-import { readString } from './scene.js';
 
 // The design's components and their occurrences. "ComponentsRoot" lists the
 // component ids in creation order (the root first), so an unrenamed one is

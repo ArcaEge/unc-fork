@@ -102,8 +102,8 @@ A label is written **before** the mesh it describes, or **after** the group it c
 | Label | Says |
 | --- | --- |
 | `Face`, `Edge` | the next mesh is a face or an edge of a body |
-| `SketchCurve` | the next is a sketch curve |
-| `ProfileFace`, `ProfileEdge` | the filling and the outline of a closed sketch profile. A curve that bounds a profile is drawn only as a `ProfileEdge`. That is how most arcs and circles come |
+| `SketchCurve` | what comes next is a sketch curve: a mesh of one line, or [the curve itself](#sketch-curves) |
+| `ProfileFace`, `ProfileEdge` | the filling and the outline of a closed sketch profile. An outline goes along the sketch's own curves again, so it isn't needed |
 | `SketchConstraint`, `SketchDimension` | glyphs, not drawn by unc |
 | `OriginPlane`, `OriginAxis`, `OriginPoint` | the origin's own geometry |
 | `WorkGeometryClientType` | a mesh of construction geometry |
@@ -160,7 +160,8 @@ Go through the labels once, with this state:
 | `VisibilityAttribute` | if the mask is 0, set `hiddenAt` |
 | a role (`Face` to `WorkGeometryClientType` above) | set `role` and `drawnAt`. A `Face` takes `appearance` for its own. Clear `appearance` in any case. For a `Face`, `Edge` or `ProfileEdge`, try the [packed record](#packed-meshes-late-2026-and-after). If there is one, add the mesh as below and clear `role` |
 | `VertexFormat` | keep the format, if it is [written out](#vertex-formats) there |
-| `OgsSimpleMesh` | read the record. If `role` is set, add the mesh: a `Face` to the faces with its appearance, an `Edge` to the edges, a `SketchCurve` or `ProfileEdge` to the curves, `WorkGeometryClientType` to the construction meshes. Then clear `role` |
+| `CircleArc<double>`, `FEllipseArc<Precision>`, `FNurbsCurve<Precision>` | after a `SketchCurve`: [read the curve](#sketch-curves), add it to the curves and clear `role`. What has no label of its own after it, such as the lines of a dimension, isn't part of it |
+| `OgsSimpleMesh` | read the record. If `role` is set, add the mesh: a `Face` to the faces with its appearance, an `Edge` to the edges, a `SketchCurve` to the curves, `WorkGeometryClientType` to the construction meshes. Then clear `role` |
 | `Body` | make a body of the faces and edges since the last close. What is left in `appearance` is the body's, and `material` its material. It is hidden if `hiddenAt` is after `drawnAt`. Clear all of them and `role`. No faces, no body |
 | `Sketch3D` | make a sketch of the curves, placed by the last `TransformAttribute`. Keep it even if it is empty, since sketches are matched to their names by order |
 | `ConstructionPlaneName` | make a plane of the construction meshes: triangles are its filling, lines its outline |
@@ -191,6 +192,70 @@ A linked design's occurrence has an `Instance` with no world closed before it. I
 The curves of a sketch are in its own 2D coordinates, and the last `TransformAttribute` before `Sketch3D` puts them in the component's.
 
 Most sketches then move with their component, as bodies always do. Some are already in the design's coordinates. Nothing found so far in the file says which, so unc tries both. It counts the sketch points that fall inside the box round the component's placed bodies, grown by 0.5 cm, once with the component's placement applied and once without. It applies the placement unless that puts fewer points inside. This is a guess that can go wrong for a sketch far from every body.
+
+### Sketch curves
+
+Fusion makes the points of a curve only when it draws it. In the scene every curve but a straight line is written as what it is, exactly. A reader that looks for meshes alone finds the lines, and none of the arcs.
+
+Counting from the end of the `SketchCurve` label:
+
+| At | What |
+| --- | --- |
+| +49 | six doubles: the lowest and the highest corner of the curve's box |
+| +97 | two bytes, 0 and 1 |
+| +99 | the label that says what it is |
+
+If the points that Fusion last made are there too, a `SimpleMesh` label is at +50 instead, and the box, the two bytes and the curve's own label come after that. So find the curve's label, and the box is 50 bytes before it. A straight line has an `OgsSimpleMesh` at +54, with two points.
+
+After the curve's label comes a node's id, and right after that:
+
+| `CircleArc<double>` | |
+| --- | --- |
+| `u32` | 120 |
+| 2 doubles | 0 and 1 |
+| double | the radius |
+| 3 doubles | the centre C |
+| 3 doubles | the normal N |
+| 2 doubles | the angles it goes from and to, a and b. a is 0 |
+| 3 doubles | the point S where it starts |
+
+```
+P(t) = C + (S − C) cos t + N × (S − C) sin t      for t from 0 to b − a
+```
+
+| `FEllipseArc<Precision>` | |
+| --- | --- |
+| 3 doubles | the centre C |
+| 2 doubles | two radii, r₁ and r₂ |
+| 3 doubles each | their directions, d₁ and d₂ |
+| 2 doubles | the angles it goes from and to |
+
+```
+P(t) = C + r₂ d₂ cos t + r₁ d₁ sin t
+```
+
+| `FNurbsCurve<Precision>` | |
+| --- | --- |
+| `u32` | the degree |
+| `u32` | how many control points, n |
+| 3n doubles | the control points, not multiplied by their weights |
+| `u32` | how many knots, n + degree + 1 |
+| doubles | the knots, each as often as it counts |
+| 2 bytes | both 1 if there are weights, or both 0 |
+| n doubles | the weights, if there are any |
+| double | 1e-9, a tolerance |
+| `u32` | 120 |
+| 2 doubles | the knots' values where the curve starts and ends |
+
+[The formula for a point](exact-shapes.md#b-splines) is on another page. 120 seems to be how many pieces Fusion makes of it.
+
+Arcs and splines worked out so fill the box the file gives, to within 2%, in every one of some 3,000. Of five ellipses four do. The fifth, a whole one, is given in another plane than its box and its points are in, and why isn't known. So compare with the box, and take the kept points where they are there and the curve doesn't fit.
+
+**The kept points**: a `SimpleMesh` label, an id, six floats for a box, a byte, then `VertexFormat` and its id (and the format, if it is [written out](#vertex-formats) here). Then a `u32` for the primitive type (3), a byte of 1, `VertexBuffer` with an id, two bytes, and `VertexFormat` with its id again. From the end of that id the vertices are at +8 and +12, as in a [mesh record](#ogssimplemesh).
+
+A sketch with nothing but its origin point has no `SketchCurve` at all, and is empty in Fusion too.
+
+This is only what a sketch looks like. What it is made from, with its dimensions and constraints, is in the [design segment](fusion-design.md), and only the names and the dimensions there are understood.
 
 ### Hidden things
 
