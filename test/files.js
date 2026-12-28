@@ -406,3 +406,19 @@ export function solidworksFile(sections) {
 export const displayLists = (strips) => joined(strips.flatMap((points) => [
     i32(4, 8, 2, 1, points.length), i32(12, 100, 2, points.length), f32(...points.flat()), i32(12, 100, 2, points.length), f32(...points.flatMap(() => [0, 0, 1])),
 ]));
+// The sections of a SolidWorks assembly that hold its components' meshes. Each
+// component has a `name` and its `faces`, or is `like` an earlier one, whose
+// mesh it has. One with neither has a mesh that isn't anywhere.
+export function tessellations(components) {
+    const idOf = (k) => numbersOf(Uint32Array, [0x51a3c0d7 + k, 0x2b00771 * (k + 1)]);
+    const directory = components.flatMap(({ name, faces, like }, k) => [
+        marked(name), i32(100, 0, 0), ...(faces
+            ? [new Uint8Array(8), idOf(k), marked('000-000-001'), i32(0)]
+            : [idOf(like ?? 1000), idOf(k), marked(''), i32(-1)]),
+        i32(1, 104, 80, 6, k + 2),
+    ]);
+    return {
+        'FaceTessellations/Directory': joined([i32(2, 80, components.length, 1), ...directory]),
+        'FaceTessellations/000-000-001': joined(components.flatMap(({ faces }, k) => (faces ? [idOf(k), new Uint8Array(12), displayLists(faces)] : []))),
+    };
+}
