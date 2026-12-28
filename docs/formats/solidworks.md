@@ -228,20 +228,39 @@ An assembly holds no exact shapes for its parts, only a mesh of each, so it can 
 | Element | Attributes used |
 | --- | --- |
 | `swFile` | `id`, `swPath`: a part's file, as an absolute path on the machine it was saved on. Only its last part is of use |
-| `swModel` | `id`, `swFileRef`: a model in a file |
+| `swModel` | `id`, `swFileRef`: a model in a file. An assembly's holds an `swReference` for each component in it |
 | `swReference` | `swName`, `swReferenceNumber`, `swModelRef`, `swTransform`, `swHidden`, `swSuppressed` |
+| `swConfiguration` | `swModelRef`: the model of the whole assembly in that configuration. `swMostRecentConfiguration`: `YES` for the one it was saved showing |
 
-`swTransform` is a 4x4 **for row vectors**: the turn is in the first three rows and the offset in the last row, in metres.
+Start at the model of the configuration it was saved showing, which is the one that the meshes are of. The other configurations have models of their own, with the same components placed otherwise. A component whose model has components in it is a sub-assembly. Every model is written once, however often it is used, so go down into it each time.
 
-A component's full name is `swName`, a hyphen and `swReferenceNumber`: `part-1`. Elsewhere in the file it is followed by `@` and the assembly's name. `swHidden` and `swSuppressed` are `YES` or `NO`. A suppressed one isn't drawn or read. Follow `swModelRef` to a model and its `swFileRef` to a file to find which part it is.
+`swTransform` is a 4x4 **for row vectors**: the turn is in the first three rows and the offset in the last row, in metres. It is the place in the assembly that the component is directly in, so for one in a sub-assembly multiply by that one's, and so on up.
+
+A component's full name is `swName`, a hyphen and `swReferenceNumber`: `part-1`. Elsewhere in the file it is followed by `@` and the assembly's name, and one in a sub-assembly has those above it before it: `sub-1@whole/part-2@sub`. The names there that aren't in the XML are of features made in an assembly, like a hole through several parts. unc passes those over. `swHidden` and `swSuppressed` are `YES` or `NO`. A suppressed one isn't drawn or read. Follow `swModelRef` to a model and its `swFileRef` to a file to find which part it is.
 
 So with the sixteen numbers of `swTransform` as `m[0]` to `m[15]`, a point goes to x' = m[0] x + m[4] y + m[8] z + m[12], and the same for y' from m[1] and z' from m[2].
 
 ### Their meshes
 
-`FaceTessellations/Directory` says which section has each component's mesh. Go through its marked strings. One that reads like `000-000-012` is the name of a section, `FaceTessellations/000-000-012`. The component is the last marked string before it with an `@` in it. The **8 bytes right before** the section name's `ff fe ff` are the component's id there.
+`FaceTessellations/Directory` says which section has each component's mesh. After 16 bytes, it has a record for each component:
 
-In that section, find those 8 bytes. The component's faces are from there to the first place after it that is another component's id, or to the end. They are laid out as in a part, in the part's own coordinates.
+| What | With a mesh of its own | With another's |
+| --- | --- | --- |
+| marked string | its name, with an `@` | the same |
+| `u32` | not known | the same |
+| 8 bytes | 0 | 0 |
+| 8 bytes | 0 | **the id of the component whose mesh it has** |
+| 8 bytes | its own id | its own id |
+| marked string | the section, like `000-000-012` | empty: `ff fe ff 00` |
+| `i32` | which of the section's meshes it is, from 0 | -1 |
+| `u32`, then 12 bytes for each | not known | the same |
+| `u32`, but not after the last | the number of the next component, counted from 1 | the same |
+
+Components that are the same part have one mesh between them. The first has it, and each of the others gives the first one's id. An id of its own that such a component has is nowhere else in the file.
+
+In the section `FaceTessellations/000-000-012`, find the 8 bytes of the id. The component's faces are from there to the first place after it that is another component's id, or to the end. They are laid out as in a part, in the part's own coordinates, so each component with that mesh puts it where its own `swTransform` says.
+
+unc doesn't count on the sizes in that record. The id is the 8 bytes right before the `ff fe ff` of a section's name, and the component is the last marked string before it with an `@` in it. For a component with no section's name, it tries every byte up to the next component's name for an id that is known.
 
 ### Colours
 
@@ -250,6 +269,8 @@ In that section, find those 8 bytes. The component's faces are from there to the
 - if the assembly lists an appearance that the part's file doesn't have, it was set in the assembly, and covers the whole component
 - otherwise, if both have the same number of faces, face by face from the part's file
 - otherwise the first one listed, for all of it
+
+A component that has another's mesh is listed by name with no appearances. It then looks like the one whose mesh it has (inferred: in the file this was found in, all of them did). If it does list some, unc goes by those.
 
 ### Mates
 

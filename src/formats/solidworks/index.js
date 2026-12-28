@@ -21,7 +21,7 @@
 // - PreviewPNG: the picture SolidWorks shows in Windows Explorer, used for
 //   drawings, which hold no shapes of their own.
 //
-// An assembly keeps a copy of each of its parts' meshes, in the same form,
+// An assembly keeps a copy of each of its parts' meshes, once, in the same form,
 // in FaceTessellations/…, with FaceTessellations/Directory saying which
 // component's are where. swXmlContents/COMPINSTANCETREE gives each
 // component's part, position and whether it is hidden, and the assembly's
