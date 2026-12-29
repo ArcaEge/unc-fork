@@ -2147,8 +2147,8 @@ fn swept_surface(g: &Get, surface: &Node) -> R<FaceSurface> {
     })))
 }
 
-/// spunSurface: a curve turned about an axis.
-fn spun_surface(g: &Get, surface: &Node) -> R<FaceSurface> {
+/// The curve that a surface turns about an axis, in metres.
+fn spun_profile(g: &Get, surface: &Node) -> R<Option<Vec<V3>>> {
     let f = &g.f;
     // Only the part of the curve that is turned: a circle through the axis
     // goes half way round.
@@ -2161,16 +2161,40 @@ fn spun_surface(g: &Get, surface: &Node) -> R<FaceSurface> {
         let n = jmin(4096.0, jmax(48.0, curve.samples(to - from))).ceil() as usize;
         (0..=n).map(|k| curve.at(from + ((to - from) * k as f64) / n as f64)).collect::<R<_>>().map(Some)
     };
-    let profile = match part(g.num(surface, f.start_param), g.num(surface, f.end_param))? {
-        Some(points) => points,
-        None => match whole_curve(g, g.at(surface, f.profile))? {
-            Some(points) => points,
-            None => return Ok(FaceSurface::Nothing),
-        },
-    };
-    if profile.len() < 2 {
-        return Ok(FaceSurface::Nothing);
+    match part(g.num(surface, f.start_param), g.num(surface, f.end_param))? {
+        Some(points) => Ok(Some(points)),
+        None => whole_curve(g, g.at(surface, f.profile)),
     }
+}
+
+/// A curve as heights along an axis and distances from it.
+fn about_axis(profile: &[V3], origin: V3, axis: V3) -> Vec<[f64; 2]> {
+    let one = |&p: &V3| {
+        let q = sub3(p, origin);
+        let h = dot3(q, axis);
+        [h, length3(sub3(q, scale3(axis, h)))]
+    };
+    profile.iter().map(one).collect()
+}
+
+/// A turned surface that closes on itself: its profile comes back to where it
+/// started, or runs from the axis to the axis.
+fn spun_whole(g: &Get, surface: &Node) -> Option<SurfaceDesc> {
+    if !g.kind(surface, b"SPUN_SURF") {
+        return None;
+    }
+    let points = spun_profile(g, surface).ok()??;
+    let (origin, axis) = (g.v3(surface, g.f.base)?, unit3(g.v3(surface, g.f.axis)?));
+    let profile = about_axis(&points, origin, axis);
+    let ([_, first], [_, last]) = (*profile.first()?, *profile.last()?);
+    let whole = (first < 1e-7 && last < 1e-7) || meets(points[0], points[points.len() - 1]);
+    whole.then_some(SurfaceDesc::Spun { origin: Some(origin), axis: Some(axis), profile })
+}
+
+/// spunSurface: a curve turned about an axis.
+fn spun_surface(g: &Get, surface: &Node) -> R<FaceSurface> {
+    let f = &g.f;
+    let Some(profile) = spun_profile(g, surface)?.filter(|points| points.len() >= 2) else { return Ok(FaceSurface::Nothing) };
     let axis = unit3(g.v3(surface, f.axis).ok_or(Thrown("undefined"))?);
     let origin = g.v3(surface, f.base).ok_or(Thrown("undefined"))?;
     let x = across(axis);
@@ -2180,15 +2204,7 @@ fn spun_surface(g: &Get, surface: &Node) -> R<FaceSurface> {
         return Ok(FaceSurface::Nothing);
     }
     let closed = meets(profile[0], profile[profile.len() - 1]);
-    // The profile as heights along the axis and distances from it.
-    let flat: Vec<Vec<f64>> = profile
-        .iter()
-        .map(|&p| {
-            let q = sub3(p, origin);
-            let h = dot3(q, axis);
-            vec![h, length3(sub3(q, scale3(axis, h)))]
-        })
-        .collect();
+    let flat: Vec<Vec<f64>> = about_axis(&profile, origin, axis).into_iter().map(|p| p.to_vec()).collect();
     let mut extra = origin.to_vec();
     extra.extend_from_slice(&axis);
     extra.extend_from_slice(&x);
@@ -2364,7 +2380,12 @@ fn mesh_faces(g: &Get, body: f64, nodes: &[f64]) -> (BodyMesh, Vec<(f64, Vec<V3>
         let (desc, make) = match face_surface(g, surface).unwrap_or(FaceSurface::Nothing) {
             FaceSurface::Nothing => (None, None),
             FaceSurface::Desc(d) => (Some(d), None),
-            FaceSurface::Make(m) => (None, Some(m)),
+            // A ball made by turning half a circle has only its poles, which are
+            // loops of a vertex each.
+            FaceSurface::Make(m) => match surface.filter(|_| loops.iter().all(Vec::is_empty)).and_then(|s| spun_whole(g, s)) {
+                Some(d) => (Some(d), None),
+                None => (None, Some(m)),
+            },
         };
         faces.push(PartFace { id: faces.len(), loops, surface: desc, spline: None, box_: None, area: f64::NAN, outside: if inward { -1.0 } else { 1.0 }, make, finished: None });
     }

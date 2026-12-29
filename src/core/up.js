@@ -30,20 +30,32 @@ function flatness(bodies, so) {
     const { facing, low, high } = so;
     let { total } = so;
     for (const { triangles: t } of bodies) {
+        // (There can be millions of them, so this makes no lists.)
         for (let i = 0; i + 8 < t.length; i += 9) {
-            const [ax, ay, az] = [t[i + 3] - t[i], t[i + 4] - t[i + 1], t[i + 5] - t[i + 2]];
-            const [bx, by, bz] = [t[i + 6] - t[i], t[i + 7] - t[i + 1], t[i + 8] - t[i + 2]];
-            const normal = [ay * bz - az * by, az * bx - ax * bz, ax * by - ay * bx];
-            const area = Math.hypot(...normal);
+            const ax = t[i + 3] - t[i];
+            const ay = t[i + 4] - t[i + 1];
+            const az = t[i + 5] - t[i + 2];
+            const bx = t[i + 6] - t[i];
+            const by = t[i + 7] - t[i + 1];
+            const bz = t[i + 8] - t[i + 2];
+            const x = ay * bz - az * by;
+            const y = az * bx - ax * bz;
+            const z = ax * by - ay * bx;
+            const area = Math.sqrt(x * x + y * y + z * z);
             if (area > 0) {
                 total += area;
-                const k = normal.findIndex((value) => Math.abs(value) > 0.999 * area);
-                if (k >= 0) facing[k] += area;
+                if (Math.abs(x) > 0.999 * area) facing[0] += area;
+                else if (Math.abs(y) > 0.999 * area) facing[1] += area;
+                else if (Math.abs(z) > 0.999 * area) facing[2] += area;
             }
         }
-        for (let i = 0; i < t.length; i++) {
-            if (t[i] < low[i % 3]) low[i % 3] = t[i];
-            if (t[i] > high[i % 3]) high[i % 3] = t[i];
+        for (let k = 0; k < 3; k++) {
+            let [least, most] = [low[k], high[k]];
+            for (let i = k; i < t.length; i += 3) {
+                if (t[i] < least) least = t[i];
+                if (t[i] > most) most = t[i];
+            }
+            [low[k], high[k]] = [least, most];
         }
     }
     so.total = total;

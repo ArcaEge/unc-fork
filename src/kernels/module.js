@@ -4,6 +4,12 @@
 
 let e = null;
 let loading = null;
+let compiled = null;
+
+// The module takes its trigonometry from here, so its numbers match the page's
+// to the last digit.
+const env = { cos: Math.cos, sin: Math.sin, atan2: Math.atan2, asin: Math.asin, acos: Math.acos, atan: Math.atan };
+const PAGE = 1 << 16;
 
 // A module's bytes, from beside this file.
 export async function wasmBytes(url) {
@@ -19,15 +25,23 @@ export async function wasmBytes(url) {
 
 export function ready() {
     loading ||= (async () => {
-        // The module takes its trigonometry from here, so its numbers match
-        // the page's to the last digit.
-        const env = { cos: Math.cos, sin: Math.sin, atan2: Math.atan2, asin: Math.asin, acos: Math.acos, atan: Math.atan };
-        const { instance } = await WebAssembly.instantiate(await wasmBytes(new URL('./unc.wasm', import.meta.url)), { env });
-        e = instance.exports;
+        const { module, instance } = await WebAssembly.instantiate(await wasmBytes(new URL('./unc.wasm', import.meta.url)), { env });
+        [compiled, e] = [module, instance.exports];
     })();
     // A failed load is tried again next time.
     loading.catch(() => { loading = null; });
     return loading;
+}
+
+// What makes another worker's module the same as this one, with all it has read,
+// and what does that there. (Between calls, all that it knows is in its memory.)
+export const moduleShared = () => ({ module: compiled, memory: e.memory.buffer.slice(0) });
+export function readyLike({ module, memory }) {
+    [compiled, e] = [module, new WebAssembly.Instance(module, { env }).exports];
+    const lacks = Math.ceil((memory.byteLength - e.memory.buffer.byteLength) / PAGE);
+    if (lacks > 0) e.memory.grow(lacks);
+    new Uint8Array(e.memory.buffer).set(new Uint8Array(memory));
+    loading = Promise.resolve();
 }
 
 export function exportsOf() {

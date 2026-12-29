@@ -54,6 +54,17 @@ test('a Parasolid file has names, face colours and what its header says', async 
     assert.deepEqual(design.details, [['Created', '2026-01-02'], ['Made with', 'A made-up program'], ['Parasolid version', '13.0']]);
 });
 
+test('a ball that is half a circle turned is drawn, though it has no edges', async () => {
+    const design = await unc.open(box({ ball: 0.01 }), { name: 'ball.x_t' });
+    const [ball] = bodiesOf(design);
+    const t = ball.triangles;
+    let volume = 0;
+    for (let i = 0; i < t.length; i += 9) volume += (t[i] * (t[i + 4] * t[i + 8] - t[i + 5] * t[i + 7]) + t[i + 1] * (t[i + 5] * t[i + 6] - t[i + 3] * t[i + 8]) + t[i + 2] * (t[i + 3] * t[i + 7] - t[i + 4] * t[i + 6])) / 6;
+    assert.ok(volume > 4.1 && volume < 4.19, `${volume} cm3`);
+    for (let i = 0; i < t.length; i += 3) assert.ok(Math.abs(Math.hypot(t[i], t[i + 1], t[i + 2]) - 1) < 1e-4);
+    assert.ok([0, 1, 2].every((k) => Math.abs(ball.normals[k] - t[k]) < 0.1));
+});
+
 test('a Parasolid assembly has each part where it is, drawn once', async () => {
     const places = [{ move: [0.1, 0, 0] }, { turn: [0, -1, 0, 1, 0, 0, 0, 0, 1], move: [0, 0.2, 0], called: 'Lid:2' }, { turn: [-1, 0, 0, 0, 1, 0, 0, 0, 1], move: [0, 0, 0.3] }];
     for (const form of ['text', 'big']) {

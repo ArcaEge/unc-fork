@@ -2,18 +2,27 @@
 // the page's side.
 
 import { readable } from '../../core/errors.js';
-import { ready } from '../../kernels/module.js';
-import { readShapes } from './shapes.js';
+import { memorySize, moduleShared, ready, readyLike } from '../../kernels/module.js';
+import { readShapes, shapesOf } from './shapes.js';
 
 let shapes = null;
 
 onmessage = async ({ data }) => {
     const { id, kind, k } = data;
     try {
+        if (kind === 'like') {
+            readyLike(data.like);
+            shapes = shapesOf(data.file);
+            postMessage({ id });
+        }
         await ready();
         if (kind === 'open') {
             shapes = readShapes(data.bytes, data.schema);
-            postMessage({ id, contents: shapes.contents });
+            postMessage({ id, contents: shapes.contents, size: memorySize() });
+        }
+        if (kind === 'share') {
+            const like = moduleShared();
+            postMessage({ id, like, file: shapes.file }, [like.memory]);
         }
         if (kind === 'body') {
             const body = shapes.body(k);
