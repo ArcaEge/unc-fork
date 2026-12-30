@@ -53,7 +53,6 @@ const KINDS = {
     '.easm': assembly('eDrawings assembly', 'edrawings'),
     '.edrw': seldom('eDrawings drawing', 'edrawings'),
     '.jt': exchange('JT', 'jt'),
-    '.3dxml': seldom('3DXML', '3dxml'),
     '.prc': seldom('PRC', 'prc'),
     '.usd': mesh('OpenUSD', 'usd'),
     '.usda': mesh('OpenUSD', 'usd'),

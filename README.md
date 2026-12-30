@@ -27,7 +27,7 @@ for (const component of design.components) {
 | STEP, IGES, BREP | bodies and the assembly tree |
 | Parasolid `.x_t` `.x_b` | bodies and the assembly tree |
 | Inventor, CATIA, NX, Creo, Solid Edge, Rhino, Alibre Design, IronCAD, Shapr3D, SolidCraft, ACIS, eDrawings, OpenUSD and others, through [cadmpeg](https://github.com/cadmpeg/cadmpeg) | bodies and the assembly tree, as far as cadmpeg reads each ([which](docs/formats.md#other-cad-programs-through-cadmpeg)) |
-| STL, 3MF, OBJ, PLY, glTF `.glb` | meshes, with colours where there are any |
+| STL, 3MF, OBJ, PLY, glTF `.glb`, 3DXML | meshes, with colours where there are any |
 | DXF, G-code | outlines and toolpaths |
 | `.zip` | the files in it, each opened by its own reader |
 
