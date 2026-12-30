@@ -49,8 +49,8 @@ export function findLooks(bulk, ids) {
 // The history is in the archive's `entry`, and `crew` reads it (crew.js).
 // `records` says what the design knows of its bodies (or, not `own`, of every
 // component's), and `m` places them: a component's B-rep is in its own
-// coordinates.
-export async function readHistoryOf(crew, entry, component, { records, own }, m, faceColour) {
+// coordinates. A `bare` component has no body left at the end, hidden or not.
+export async function readHistoryOf(crew, entry, component, { records, own, bare = false }, m, faceColour) {
     if (!entry || entry.size > HISTORY_LIMIT) return null;
     const at = await crew.open(entry);
     const placed = (brep) => {
@@ -169,7 +169,7 @@ export async function readHistoryOf(crew, entry, component, { records, own }, m,
             edges: body.edges, edgeStarts: brep.edgeStarts, faceSurfaces: brep.surfaces, fromBrep: true,
             // A finished body the scene doesn't draw was hidden.
             of: finished || null,
-            hidden: finished === null || Boolean(finished?.hidden),
+            hidden: (finished === null && !bare) || Boolean(finished?.hidden),
             appearance: finished?.appearance ?? null, faceAppearances: Array.from(brep.faceStarts, () => null),
             // Painted as the body ends up: its faces may change, but Fusion
             // keeps the body's appearance as the timeline rolls back.
@@ -196,6 +196,7 @@ export async function readHistoryOf(crew, entry, component, { records, own }, m,
     stateAt.hidden = () => {
         if (hidden) return hidden;
         hidden = { bodies: [], refused: [] };
+        if (bare) return hidden;
         const most = 10 * Math.max(...[...shown.values()].map((body) => across(body?.triangles)), ...[...names.keys()].map((k) => across(finals.get(k).triangles)));
         for (const [k, brep] of finals) {
             if (shown.get(k)) continue;

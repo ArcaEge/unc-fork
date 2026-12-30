@@ -452,8 +452,9 @@ function readPacked(view, at, packed) {
 // carries that occurrence's id as `instance`.
 export const readScene = (...files) => atOnce(sceneIn(...files));
 
-// The same, but it stops now and then to say how far it is, from 0 to 1.
-export function* sceneIn(world, stream, packed = null) {
+// The same, but it stops now and then to say how far it is, from 0 to 1. The
+// bodies with the ids in `unseen` are left out.
+export function* sceneIn(world, stream, packed = null, unseen = null) {
     const view = new DataView(world.buffer, world.byteOffset, world.byteLength);
     const formats = new Map();
     const components = [];
@@ -678,7 +679,9 @@ export function* sceneIn(world, stream, packed = null) {
             continue;
         }
         if (label === 'Body') {
-            const triangles = merge(faces, 9);
+            // Its id is where a component's is.
+            const left = unseen !== null && at >= 13 && unseen.has(view.getUint32(at - 13, false));
+            const triangles = left ? null : merge(faces, 9);
             if (triangles) {
                 current.bodies.push({
                     triangles, normals: merge(faceNormals, 9), edges: merge(edges, 6), edgeStarts: starts(edges),
