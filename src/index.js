@@ -99,7 +99,8 @@ export function createUnc({ plugins = [], occtBase = OCCT, mesher = () => occtMe
     // for a plugin that reads something other than files.
     //
     // Options: onProgress(event), onBodies(bodies, { upAxis }) (given some of the
-    // bodies of a big STEP file as they get ready), signal (an AbortSignal), name (the file's
+    // bodies of a big STEP file as they get ready, or a big CATIA part's own rough
+    // mesh of itself), signal (an AbortSignal), name (the file's
     // name, where the source doesn't give it), format (a format's id, where
     // the name doesn't say) and sibling(name) (gives the bytes of a file
     // beside this one, or null).

@@ -2,7 +2,7 @@
 
 use std::cell::RefCell;
 
-use crate::read::{self, Beside, Model};
+use crate::read::{self, Beside, Model, Piece};
 use crate::{give, taken, text, Out};
 
 thread_local! {
@@ -21,37 +21,58 @@ pub unsafe extern "C" fn beside(name: *mut u8, name_length: usize, at: *mut u8, 
     give(Ok(Vec::new()))
 }
 
-/// Opens a file of a format, by cadmpeg's name for it. Gives what it holds, as
-/// JSON, with the names of the files it lacks.
+/// Opens a file of a format, by cadmpeg's name for it, with the exact curve of
+/// each edge if `exact` isn't 0. Gives what it holds, as JSON, with the names of
+/// the files it lacks.
 ///
 /// # Safety
 /// Both places came from `alloc`, with those lengths.
 #[no_mangle]
-pub unsafe extern "C" fn open(at: *mut u8, length: usize, format: *mut u8, format_length: usize) -> u32 {
+pub unsafe extern "C" fn open(at: *mut u8, length: usize, format: *mut u8, format_length: usize, exact: u32) -> u32 {
     let bytes = std::slice::from_raw_parts(at, length);
     let format = text(format, format_length);
     MODEL.with_borrow_mut(|model| *model = None);
-    let beside = BESIDE.take();
+    let mut beside = BESIDE.take();
+    beside.exact = exact != 0;
     let read = read::open(bytes, &format, &beside);
     let wanted = beside.wanted.take();
-    give(read.map(|(ir, about)| {
+    give(read.map(|(ir, lost)| {
         let (model, mut contents) = Model::new(ir);
         MODEL.with_borrow_mut(|place| *place = Some(model));
-        contents["about"] = about;
+        contents["lost"] = lost.into();
         contents["wanted"] = wanted.into();
         vec![Out::Bytes(contents.to_string().into_bytes())]
     }))
+}
+
+/// Opens just the mesh that a file has of itself, if it has one that can be had
+/// long before the rest, and gives what `open` does, or nothing.
+///
+/// # Safety
+/// Both places came from `alloc`, with those lengths.
+#[no_mangle]
+pub unsafe extern "C" fn glance(at: *mut u8, length: usize, format: *mut u8, format_length: usize) -> u32 {
+    let bytes = std::slice::from_raw_parts(at, length);
+    let format = text(format, format_length);
+    MODEL.with_borrow_mut(|model| *model = None);
+    let contents = read::glance(bytes, &format).map(|ir| {
+        let (model, contents) = Model::new(ir);
+        MODEL.with_borrow_mut(|place| *place = Some(model));
+        contents.to_string().into_bytes()
+    });
+    give(Ok(vec![Out::Bytes(contents.unwrap_or_default())]))
 }
 
 fn of_model(what: impl FnOnce(&Model) -> Option<Vec<Out>>) -> u32 {
     give(MODEL.with_borrow(|model| model.as_ref().and_then(what)).ok_or_else(|| "there is none".into()))
 }
 
-/// Something of the open file's to draw, by its number.
+/// Something of the open file's to draw, by its number: some of a body's faces,
+/// or, where there are none from there to there, the file's own mesh of it.
 #[no_mangle]
-pub extern "C" fn mesh(k: usize) -> u32 {
+pub extern "C" fn mesh(k: usize, from: usize, to: usize) -> u32 {
     of_model(|model| {
-        let mut mesh = model.mesh(k)?;
+        let mut mesh = model.mesh(k, if to > from { Piece::Faces(from, to) } else { Piece::Own })?;
         mesh.finish();
         Some(vec![
             Out::F32(mesh.triangles),
@@ -63,6 +84,7 @@ pub extern "C" fn mesh(k: usize) -> u32 {
             Out::U32(mesh.edge_starts),
             Out::F32(mesh.colors),
             Out::Bytes(mesh.missing.join("\n").into_bytes()),
+            Out::U32(mesh.edge_numbers),
         ])
     })
 }

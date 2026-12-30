@@ -8,11 +8,14 @@ import { wasmBytes } from './module.js';
 
 const compiled = new Map();
 
+// Compiles a module while it is still being unpacked, which takes as long again.
 // (Some servers have a browser unpack a file with that ending by itself.)
-async function unpacked(bytes) {
+async function made(bytes) {
     const [a, b] = new Uint8Array(bytes);
-    if (a !== 0x1f || b !== 0x8b) return bytes;
-    return new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer();
+    if (a !== 0x1f || b !== 0x8b) return WebAssembly.compile(bytes);
+    const plain = new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'));
+    const response = new Response(plain, { headers: { 'content-type': 'application/wasm' } });
+    return WebAssembly.compileStreaming ? WebAssembly.compileStreaming(response) : WebAssembly.compile(await response.arrayBuffer());
 }
 
 const text = new TextDecoder();
@@ -29,12 +32,34 @@ const SURFACES = [
 // Each has memory of its own, which it keeps until nothing holds on to it, and
 // one open file.
 export async function cadmpeg(name) {
+    return answering(await compiledOf(name));
+}
+
+// The same as another was when it gave `share()`, open file and all, without
+// reading the file again.
+export function cadmpegLike({ module, memory }) {
+    return answering(module, new Uint8Array(memory));
+}
+
+const PAGE = 1 << 16;
+
+async function compiledOf(name) {
     if (!compiled.has(name)) {
-        compiled.set(name, wasmBytes(MODULES[name].url()).then(unpacked).then((bytes) => WebAssembly.compile(bytes)));
+        compiled.set(name, wasmBytes(MODULES[name].url()).then(made));
         // A failed load is tried again next time.
         compiled.get(name).catch(() => compiled.delete(name));
     }
-    const e = new WebAssembly.Instance(await compiled.get(name), {}).exports;
+    return compiled.get(name);
+}
+
+function answering(module, held = null) {
+    const e = new WebAssembly.Instance(module, {}).exports;
+    // (Between calls, all that a module knows is in its memory.)
+    if (held) {
+        const lacks = Math.ceil((held.length - e.memory.buffer.byteLength) / PAGE);
+        if (lacks > 0) e.memory.grow(lacks);
+        new Uint8Array(e.memory.buffer).set(held);
+    }
     const memory = (at, length) => new Uint8Array(e.memory.buffer, at >>> 0, length);
 
     // Puts text, bytes or numbers in the module's memory: where, how many bytes,
@@ -79,13 +104,24 @@ export async function cadmpeg(name) {
         },
         // Opens a file of one of some formats, cadmpeg's names for them with
         // commas between, with those beside it that it asked for before, as
-        // { name, bytes }. Gives what cadmpeg/src/read.rs says it holds.
-        open(bytes, formats, beside = []) {
+        // { name, bytes }, and with the exact curve of each edge if `exact`.
+        // Gives what cadmpeg-readers/src/read.rs says it holds.
+        open(bytes, formats, beside = [], exact = false) {
             for (const one of beside) call('beside', one.name, one.bytes);
-            return JSON.parse(text.decode(call('open', bytes, formats)[0]));
+            return JSON.parse(text.decode(call('open', bytes, formats, Number(exact))[0]));
         },
-        // The k-th thing to draw of the open file.
-        drawn: (k) => drawnFrom(call('mesh', k)),
+        // Opens just the mesh that the file has of itself, where that can be had long
+        // before the rest, and gives what `open` does, or null.
+        glance(bytes, formats) {
+            const [contents] = call('glance', bytes, formats);
+            return contents.length ? JSON.parse(text.decode(contents)) : null;
+        },
+        // The k-th thing to draw of the open file: its faces from one to
+        // before another, or with neither the file's own mesh of it.
+        drawn: (k, from = 0, to = 0) => drawnFrom(call('mesh', k, from, to)),
+        // How much memory it has, and what makes another like it.
+        size: () => e.memory.buffer.byteLength,
+        share: () => ({ module, memory: e.memory.buffer.slice(0) }),
         // Its exact shape, as export/kernel-shape.js takes it, or null.
         shape(k) {
             const bytes = maybe('shape', k);
@@ -97,9 +133,10 @@ export async function cadmpeg(name) {
 }
 
 // { triangles, normals, faceStarts, faceColors, faceSurfaces, edges, edgeStarts,
-// colors, missing }, `colors` being null or one for each corner, and `missing`
-// why it lacks each face that it does.
-function drawnFrom([triangles, normals, faceStarts, colours, surfaces, edges, edgeStarts, corners, missing]) {
+// edgeNumbers, colors, missing }, `edgeNumbers` telling edges of the file apart,
+// `colors` being null or one for each corner, and `missing` why it lacks each
+// face that it does.
+function drawnFrom([triangles, normals, faceStarts, colours, surfaces, edges, edgeStarts, corners, missing, edgeNumbers]) {
     const floats = (bytes) => new Float32Array(bytes.buffer);
     const wholes = (bytes) => new Uint32Array(bytes.buffer);
     const [rgb, known] = [new Float64Array(colours.buffer), new Float64Array(surfaces.buffer)];
@@ -115,6 +152,7 @@ function drawnFrom([triangles, normals, faceStarts, colours, surfaces, edges, ed
         }),
         edges: floats(edges),
         edgeStarts: wholes(edgeStarts),
+        edgeNumbers: wholes(edgeNumbers),
         colors: corners.length ? floats(corners) : null,
         missing: text.decode(missing).split('\n').filter(Boolean),
     };

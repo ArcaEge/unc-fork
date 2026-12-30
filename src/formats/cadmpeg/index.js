@@ -19,6 +19,7 @@ const KINDS = {
     '.ipt': native('Inventor', 'inventor'),
     '.iam': assembly('Inventor assembly', 'inventor'),
     '.catpart': native('CATIA', 'catia'),
+    '.catproduct': assembly('CATIA assembly', 'catia'),
     // NX and Creo both use it.
     '.prt': native('NX or Creo', 'nx,creo'),
     '.par': native('Solid Edge', 'solidedge'),
@@ -36,7 +37,7 @@ const KINDS = {
     '.z3': seldom('ZW3D', 'zw3d'),
     '.z3prt': seldom('ZW3D', 'zw3d'),
     '.z3asm': seldom('ZW3D assembly', 'zw3d'),
-    '.skp': seldom('SketchUp', 'skp'),
+    '.skp': native('SketchUp', 'skp'),
     '.skb': seldom('SketchUp backup', 'skp'),
     '.rvt': seldom('Revit', 'rvt'),
     '.rfa': seldom('Revit family', 'rvt'),

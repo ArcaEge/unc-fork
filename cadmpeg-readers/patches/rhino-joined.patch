@@ -1,0 +1,147 @@
+diff --git a/crates/cadmpeg-codec-rhino/src/decode.rs b/crates/cadmpeg-codec-rhino/src/decode.rs
+index 1a775a8a6d..a24eeb7094 100644
+--- a/crates/cadmpeg-codec-rhino/src/decode.rs
++++ b/crates/cadmpeg-codec-rhino/src/decode.rs
+@@ -396,6 +396,8 @@ pub(crate) struct DecodeContext<'a> {
+     report: ReportBuckets,
+     instance_selection: Option<InstanceSelection>,
+     instance_display: Option<InstanceDisplay>,
++    /// The layers that are hidden, where what is hidden isn't read.
++    hidden_layers: Option<HashSet<i32>>,
+     object_candidates: HashMap<crate::wire::Uuid, Vec<usize>>,
+     definition_candidates: HashMap<crate::wire::Uuid, usize>,
+     expansion_budget: ExpansionBudget,
+@@ -470,6 +472,7 @@ impl<'a> DecodeContext<'a> {
+             report,
+             instance_selection: None,
+             instance_display: None,
++            hidden_layers: None,
+             object_candidates,
+             definition_candidates,
+             expansion_budget: ExpansionBudget::new(),
+@@ -733,10 +736,22 @@ impl<'a> DecodeContext<'a> {
+             Some(_) => 0..0,
+             None => 0..objects,
+         };
++        // What is hidden can be nearly all of a file, and takes as long to read as
++        // what shows. It is only read where nothing else is there.
++        if self.instance_selection.is_none() {
++            let hidden = hidden_layers(&self.scan.metadata.layers);
++            let some_show = self.scan.objects.iter().filter_map(|object| object.framed()).any(|object| {
++                shows(&object.identity, &hidden) && !self.is_definition_member(object)
++            });
++            self.hidden_layers = some_show.then_some(hidden);
++        }
+         for source_order in orders {
+             let Some(object) = self.scan.objects[source_order].framed() else {
+                 continue;
+             };
++            if self.instance_selection.is_none() && self.is_skipped(&object.identity) {
++                continue;
++            }
+             if self.instance_selection.is_none() && self.is_definition_member(object) {
+                 if is_annotation(object.class_uuid) {
+                     self.report.typed_losses.push(
+@@ -1373,6 +1388,12 @@ impl<'a> DecodeContext<'a> {
+         }
+     }
+ 
++    fn is_skipped(&self, identity: &crate::objects::SourceIdentity) -> bool {
++        self.hidden_layers
++            .as_ref()
++            .is_some_and(|hidden| !shows(identity, hidden))
++    }
++
+     fn is_definition_member(&self, object: &ObjectDescriptor) -> bool {
+         let identity = &object.identity;
+         self.scan.definitions.contains_member(identity.object_id)
+@@ -1712,6 +1733,9 @@ impl<'a> DecodeContext<'a> {
+             if member.class_uuid().is_some_and(is_annotation) {
+                 continue;
+             }
++            if member.identity().is_some_and(|identity| self.is_skipped(identity)) {
++                continue;
++            }
+             if member
+                 .class_uuid()
+                 .is_some_and(crate::instances::is_reference_class)
+@@ -1792,6 +1816,23 @@ impl<'a> DecodeContext<'a> {
+ 
+             derived_ids.push(cadmpeg_ir::annotations::AnnotationKey::from(&point.id));
+         }
++        // What a copy's edges and corners are off by grows as it does.
++        let linear = ir.tolerances.linear.get();
++        let grown = transform.largest_stretch();
++        if grown > 1.0 {
++            let grow = |tolerance: &mut Option<cadmpeg_ir::scalar::PositiveLength>| {
++                let value = tolerance.map_or(linear, |stated| stated.get());
++                if let Some(value) = cadmpeg_ir::scalar::PositiveLength::new(value * grown) {
++                    *tolerance = Some(value);
++                }
++            };
++            for edge in before.added_mut::<Edge>(ir).into_iter().flatten() {
++                grow(&mut edge.tolerance);
++            }
++            for vertex in before.added_mut::<Vertex>(ir).into_iter().flatten() {
++                grow(&mut vertex.tolerance);
++            }
++        }
+         let mut splined_circles = HashSet::new();
+         for curve in before
+             .added_mut::<Curve>(ir)
+@@ -5004,6 +5045,19 @@ fn stage_curve_tree(
+         association: context.association,
+         path,
+     };
++    // A curve of several pieces is joined into one, as an edge on it has a range
++    // over all of them and the pieces have no parameter of their own.
++    let curve = match &curve {
++        crate::decoded_curve::DecodedCurve::Compound { .. } => {
++            crate::nurbs_join::exact_nurbs(&curve, 0).map_or(curve, |joined| {
++                crate::decoded_curve::DecodedCurve::leaf(
++                    CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(joined.curve)),
++                    joined.warnings,
++                )
++            })
++        }
++        crate::decoded_curve::DecodedCurve::Leaf { .. } => curve,
++    };
+     let mut curves = Vec::new();
+     let id = push_curve_tree(context.ctx, &mut curves, curve, source)?;
+     for curve in &curves {
+@@ -5754,6 +5808,35 @@ pub(crate) struct ObjectDisplay {
+     visible: Option<bool>,
+ }
+ 
++fn shows(identity: &crate::objects::SourceIdentity, hidden: &HashSet<i32>) -> bool {
++    identity.effective_visible && !hidden.contains(&identity.layer_index)
++}
++
++/// The layers that are hidden or lie in a hidden one.
++fn hidden_layers(layers: &[crate::settings::LayerRecord]) -> HashSet<i32> {
++    let by_id: HashMap<crate::wire::Uuid, &crate::settings::LayerRecord> = layers
++        .iter()
++        .filter_map(|layer| Some((layer.id?, layer)))
++        .collect();
++    let mut hidden = HashSet::new();
++    for layer in layers {
++        let mut next = Some(layer);
++        // (No more than there are, should one lie in itself.)
++        for _ in 0..layers.len() {
++            let Some(one) = next else { break };
++            if !one.visible {
++                hidden.insert(layer.index);
++                break;
++            }
++            next = one
++                .hierarchy
++                .as_ref()
++                .and_then(|hierarchy| by_id.get(&hierarchy.parent_id).copied());
++        }
++    }
++    hidden
++}
++
+ fn object_display(
+     identity: &crate::objects::SourceIdentity,
+     parent_color: Option<Color>,

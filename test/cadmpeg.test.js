@@ -86,6 +86,29 @@ test('writes whole balls and rings', async () => {
     }
 });
 
+test('draws a body with many faces whole, and each of its edges once', async () => {
+    // A prism with twenty sides, 1 cm high.
+    const n = 20;
+    const round = (k) => [Math.cos((2 * Math.PI * k) / n), Math.sin((2 * Math.PI * k) / n)];
+    const vertices = [0, 1].flatMap((z) => Array.from({ length: n }, (_, k) => [...round(k), z]));
+    const line = { kind: 'line' };
+    const edges = [0, n].flatMap((c) => Array.from({ length: n }, (_, k) => ({ a: c + k, b: c + ((k + 1) % n), from: 0, to: 1, curve: line })));
+    for (let k = 0; k < n; k++) edges.push({ a: k, b: k + n, from: 0, to: 1, curve: line });
+    const sides = Array.from({ length: n }, (_, k) => k);
+    const prism = { vertices, edges, shells: [{ lump: 0, faces: [
+        { reversed: false, surface: { kind: 'plane', point: [0, 0, 0], normal: [0, 0, -1] }, loops: [sides.toReversed().map((edge) => ({ edge, backwards: true }))] },
+        { reversed: false, surface: { kind: 'plane', point: [0, 0, 1], normal: [0, 0, 1] }, loops: [sides.map((k) => ({ edge: n + k, backwards: false }))] },
+        ...sides.map((k) => ({ reversed: false, surface: { kind: 'plane', point: vertices[k], normal: [...round(k + 0.5), 0] }, loops: [[{ edge: k, backwards: false }, { edge: 2 * n + ((k + 1) % n), backwards: false }, { edge: n + k, backwards: true }, { edge: 2 * n + k, backwards: true }]] })),
+    ] }] };
+    const saved = await design.export([{ name: 'Prism', bodies: [giveExact({ name: 'Prism', color: null, triangles: new Float32Array(9) }, async () => prism)] }], '3dm', { name: 'Prism' });
+    const back = await again(saved);
+    const [one] = all(back);
+    assert.equal(one.faceStarts.length, n + 2);
+    assert.equal(one.faceSurfaces.length, n + 2);
+    assert.equal(one.edgeStarts.length, 3 * n);
+    near(volume(back), (n / 2) * Math.sin((2 * Math.PI) / n), 1e-5);
+});
+
 test('a file whose shapes it can\'t read says what it is', async () => {
     const drawing = new Uint8Array(4096);
     drawing.set(new TextEncoder().encode('AC1032'));
