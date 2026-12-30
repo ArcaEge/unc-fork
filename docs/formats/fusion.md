@@ -51,6 +51,7 @@ In that folder:
 | `…/MetaStream.dat` | beside each `BulkStream.dat`: a directory of that segment: [every class, and where each record is](fusion-design.md#the-directory) |
 | `FusionBrowserSegmentType1/`, `FusionACTSegmentType1/` or `ACT1/` | the browser tree and the change log's segment. Not decoded |
 | `Breps.BlobParts/BREP.<guid>.smb` and `.smbh` | [the exact shapes](fusion-brep.md) |
+| `TSplines.BlobParts/TSpline.<guid>.tsm` | the sculpted (T-spline) bodies of forms. Only there in a design with a form in it. Not decoded |
 | `ProteinAssets.BlobParts/ProteinAsset.<guid>.protein` | [appearances and physical materials](fusion-design.md#appearances-and-materials) |
 | `DesignConfigurationTable.BlobParts/` | `.dsgcfg` and `.dsgcfgrule`, in nearly every design, with or without configurations. Not decoded |
 | `Images.BlobParts/` | pictures used in the design (canvases, decals) |
@@ -263,6 +264,8 @@ A mask of zero means hidden, with two exceptions:
 
 - the mask on an occurrence of a linked design is always zero, and says nothing
 - a hidden body usually has no mesh in the scene at all. It is known from the design segment, and drawn from its exact shape
+
+And one thing is hidden with nothing in the scene to say so: the sculpted bodies of a form. Fusion shows them only while the form is being edited, but they stay in the scene with a mask of 15 and all their meshes, where they were before any later step moved what was made of them. The design segment says [which bodies those are](fusion-design.md#sculpted-bodies).
 
 ### Which appearance wins
 

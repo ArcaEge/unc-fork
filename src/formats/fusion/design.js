@@ -10,6 +10,7 @@ import { designEntries, entryEnding, findUtf16 } from './bytes.js';
 import { nameComponentSketches, nameComponents, readComponents } from './components.js';
 import { describeFaces, drawHiddenBodies, readBreps } from './exact.js';
 import { readDirectory } from './directory.js';
+import { isBare, readFormBodies } from './forms.js';
 import { exactEntry, findLooks, lookOf, readHistoryOf } from './history.js';
 import { joinComponents, readJoints } from './joints.js';
 import { bodyRecords, nameBodies, nameSketches, readBodies, readBodyRecords, readRootName, readUpAxis } from './names.js';
@@ -62,14 +63,22 @@ export async function readDesign(bytes, at = async () => {}, mesher = undefined)
     let brepHistory = null;
     let componentHistories = null;
     let componentSections = null;
-    let components = world && stream
-        ? await inTurns(sceneIn(await unzipEntry(world), await unzipEntry(stream), packed ? await unzipEntry(packed) : null), (part) => at(0.4 * part))
-        : null;
+    // Only a design with a form in it has these files, and only there does the
+    // scene need the rest to say what isn't shown.
+    const sculpted = Boolean(world && stream && segment) && [...entries.keys()].some((name) => name.endsWith('.tsm'));
+    let bulk = sculpted ? await unzipEntry(segment) : null;
+    const listed = sculpted && directoryIn(entries);
+    const classes = listed ? readDirectory(await unzipEntry(listed), bulk) : null;
+    const unseen = sculpted ? readFormBodies(bulk, classes) : null;
+    const readScene = async (without) => inTurns(sceneIn(await unzipEntry(world), await unzipEntry(stream), packed ? await unzipEntry(packed) : null, without), (part) => at(0.4 * part));
+    let components = world && stream ? await readScene(unseen) : null;
+    // With nothing else to see, they are shown all the same.
+    if (unseen?.size && !components.some((component) => component.bodies.length)) components = await readScene(null);
     let linkPlaces = components?.links || [];
     const undrawn = !components;
     // Without a scene most of the time goes to the exact shapes.
     const told = undrawn ? (part) => at((part - 0.4) * 0.3) : at;
-    const bulk = segment ? await unzipEntry(segment) : null;
+    bulk ||= segment ? await unzipEntry(segment) : null;
     await told(0.45);
     // The colour of a face given its own appearance, by the material id its
     // B-rep tags it with; set once the appearances are read.
@@ -129,7 +138,7 @@ export async function readDesign(bytes, at = async () => {}, mesher = undefined)
         const histories = components.map((component) => (component.component?.brep ? entryEnding(entries, component.component.brep) : null));
         if (histories.some(Boolean)) {
             componentHistories = once((crew) => Promise.all(components.map((component, k) => (histories[k]
-                ? readHistoryOf(crew, histories[k], component, { records: everyBody, own: false }, component.matrix, faceColour).catch((error) => { if (error.stopped) throw error; return null; }) : null))), histories);
+                ? readHistoryOf(crew, histories[k], component, { records: everyBody, own: false, bare: sculpted && isBare(bulk, classes, component.component.section) }, component.matrix, faceColour).catch((error) => { if (error.stopped) throw error; return null; }) : null))), histories);
             // A hidden body is known by its record's area and centre, which an
             // imported assembly's records can all be without.
             componentHistories.noneHidden = !everyBody.some((record) => record.area > 0 && record.centre);

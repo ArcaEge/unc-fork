@@ -309,6 +309,12 @@ These records also tell which class the bodies' own records are: the one that ha
 
 A design made by importing an assembly can have neither light bulbs nor bodies' records of that kind. There is then no such set, and nothing to filter by: every body in a component's B-rep file is the component's. Don't put the ids after `BodiesRoot` in its place. That list stands inside the root component's section, so the root would seem to have every body in the design.
 
+### Sculpted bodies
+
+What is shaped in a form is a T-spline body, of class `FA1F0081-…`. The Form step, of class `6C90740C-…`, has the ids of its sculpted bodies in its record, each after a 1, and makes the solids or surfaces from them that the design goes on with. In the scene a body's id is the big-endian `u32` 13 bytes before the label `Body`, as a component's is. A drawn body that a Form step has isn't shown in Fusion. One that no step has would be a body like any other (inferred: no such file was at hand).
+
+What a form made can all be used up later, or put in other components. The component it was made in then has no bodies, though its B-rep file still has the shapes. A component's record leads to its list of bodies: of the ids in its first 200 bytes, each after a 1, the one of class `CD57BC48-…`. How many it has is the `u32` at `tag+30` there, and the ids are from `tag+34`, 11 bytes each. unc only uses this where there is a form, to tell shapes that are left over from bodies that were hidden.
+
 ### Matching drawn bodies to records
 
 The scene doesn't say which body record a mesh belongs to. unc takes, for each mesh, the records whose area is within 1% of the mesh's, and of those the one whose centre of mass is nearest. A record is used once. What is left over with an area above zero was hidden.
