@@ -1,5 +1,6 @@
 // Parasolid files and SolidWorks parts' Parasolid history (crates/parasolid).
 
+import { localText } from '../core/local-text.js';
 import { exportsOf, textOf } from './module.js';
 
 // A SolidWorks part's Parasolid history (ps.rs): the partition and
@@ -105,7 +106,7 @@ export function openTransmit(bytes, schema) {
         const [kind, length] = [next(), next()];
         const codes = r.subarray(k, (k += length));
         if (!kind) return null;
-        return kind === 2 ? wide(codes) : new TextDecoder().decode(Uint8Array.from(codes));
+        return kind === 2 ? wide(codes) : localText(Uint8Array.from(codes));
     };
     const bodies = many(() => ({ node: next(), faces: next(), wires: next(), name: name(), density: known(next()), clear: known(next()) }));
     const assemblies = many(() => ({ node: next(), name: name() }));

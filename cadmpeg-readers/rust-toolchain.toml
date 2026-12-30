@@ -1,0 +1,4 @@
+# The one cadmpeg is built with.
+[toolchain]
+channel = "1.97.1"
+targets = ["wasm32-unknown-unknown"]

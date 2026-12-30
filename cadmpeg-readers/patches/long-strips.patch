@@ -1,0 +1,1091 @@
+diff --git a/crates/cadmpeg-tessellate/src/boundary.rs b/crates/cadmpeg-tessellate/src/boundary.rs
+index f94dc270d8..5930228c86 100644
+--- a/crates/cadmpeg-tessellate/src/boundary.rs
++++ b/crates/cadmpeg-tessellate/src/boundary.rs
+@@ -31,6 +31,7 @@ use crate::surface::Carrier;
+ 
+ const SEEDS: usize = 8;
+ // resource-cap: MAX_SEEDS = N
++const FOLD_STEP: f64 = 1e-6;
+ const MAX_SEEDS: usize = 256;
+ const ZERO_AREA_RATIO: f64 = 1e-9;
+ // resource-cap: MAX_DEPTH = N
+@@ -425,8 +426,40 @@ impl Sampler<'_, '_> {
+                 refinement_exhausted: exhausted,
+             });
+         }
++        // A line of points is as fine as it is, and has nothing between them.
++        if let Some(SolvedCurveGeometry::Polyline(line)) = geometry {
++            let inside: Option<Vec<(f64, Point3)>> = (0..line.point_count())
++                .map(|k| Some((line.parameter_at(k)?.get(), line.point_at(k)?.get())))
++                .collect();
++            if let Some(mut inside) = inside.filter(|inside| inside.len() <= MAX_EDGE_SAMPLES) {
++                inside.retain(|(t, _)| (t - low) * span > 0.0 && (high - t) * span > 0.0);
++                if span < 0.0 {
++                    inside.sort_by(|first, second| second.0.total_cmp(&first.0));
++                } else {
++                    inside.sort_by(|first, second| first.0.total_cmp(&second.0));
++                }
++                let (mut params, mut points) = (vec![low], vec![start]);
++                params.extend(inside.iter().map(|(t, _)| *t));
++                points.extend(inside.iter().map(|(_, point)| *point));
++                params.push(high);
++                points.push(end);
++                return Ok(EdgeSamples {
++                    params,
++                    points,
++                    degenerate: false,
++                    refinement_exhausted: false,
++                });
++            }
++        }
++        let straight = match geometry.map(basis) {
++            Some(SolvedCurveGeometry::Line(_)) => true,
++            Some(SolvedCurveGeometry::Nurbs(nurbs)) => {
++                nurbs.degree() == 1 && nurbs.pole_count() == 2
++            }
++            _ => false,
++        };
+         let seeds = match geometry.map(basis) {
+-            Some(SolvedCurveGeometry::Line(_)) => 1,
++            _ if straight => 1,
+             Some(SolvedCurveGeometry::Circle(_) | SolvedCurveGeometry::Ellipse(_)) => {
+                 ceil_count(span.abs() / (TAU / 8.0)).ok_or_else(|| {
+                     Refusal::new(format!("the edge {} has an unbounded range", edge.id))
+@@ -447,11 +480,40 @@ impl Sampler<'_, '_> {
+         let mut params = vec![low];
+         let mut points = vec![start];
+         let mut exhausted = false;
+-        for seed in 0..seeds {
+-            let from = low + span * f64_from_index(seed).unwrap_or_default() / seeds_f;
+-            let to = low + span * f64_from_index(seed + 1).unwrap_or_default() / seeds_f;
+-            let a = if seed == 0 { start } else { point(from)? };
+-            let b = if seed + 1 == seeds { end } else { point(to)? };
++        // Even steps, and one to each place where a spline is bent sharply.
++        let mut marks: Vec<f64> = (1..seeds)
++            .map(|seed| low + span * f64_from_index(seed).unwrap_or_default() / seeds_f)
++            .collect();
++        if let Some(SolvedCurveGeometry::Nurbs(nurbs)) = geometry.map(basis) {
++            let inside = [low.min(high), low.max(high)];
++            let step = span.abs() * FOLD_STEP;
++            let mut sharp = Vec::new();
++            for knot in crate::surface::sharp_knots(nurbs.knots(), nurbs.degree(), inside) {
++                let near = [knot - step, knot, knot + step].map(|at| self.curve_point(curve, at));
++                let [Ok(Some(first)), Ok(Some(on)), Ok(Some(last))] = near else {
++                    continue;
++                };
++                let (before, after) = (sub(on, first), sub(last, on));
++                if crate::plane::angle(before, after) > crate::count::COARSE {
++                    sharp.push(knot);
++                }
++            }
++            let near = span.abs() / seeds_f * 0.1;
++            if sharp.len() < MAX_SEEDS {
++                marks.retain(|mark| sharp.iter().all(|knot| (mark - knot).abs() > near));
++                marks.extend(sharp);
++                marks.sort_by(f64::total_cmp);
++                if span < 0.0 {
++                    marks.reverse();
++                }
++            }
++        }
++        marks.push(high);
++        let mut from = low;
++        let mut a = start;
++        let last = marks.len() - 1;
++        for (seed, to) in marks.into_iter().enumerate() {
++            let b = if seed == last { end } else { point(to)? };
+             self.bisect(
+                 &point,
+                 (from, a),
+@@ -465,8 +527,10 @@ impl Sampler<'_, '_> {
+                     edge.id
+                 )));
+             }
++            from = to;
++            a = b;
+         }
+-        if params.len() == 2 && !matches!(geometry.map(basis), Some(SolvedCurveGeometry::Line(_))) {
++        if params.len() == 2 && !straight {
+             let middle = low + span / 2.0;
+             params.insert(1, middle);
+             points.insert(1, point(middle)?);
+@@ -497,7 +561,13 @@ impl Sampler<'_, '_> {
+         let (first, second) = (sub(on, a.1), sub(b.1, on));
+         let floor = TURN_LENGTH_RATIO * self.chord;
+         let (a2, b2) = (dot(first, first), dot(second, second));
+-        let half = self.angle * (1.0 + crate::count::SPLIT_RATIO) / 2.0;
++        let slack = 1.0 + crate::count::SPLIT_RATIO;
++        let half = if crate::count::turn_shows(sag, self.chord) {
++            self.angle
++        } else {
++            self.angle.max(crate::count::COARSE)
++        } * slack
++            / 2.0;
+         let turned = if a2 > floor * floor && b2 > floor * floor && half < std::f64::consts::PI {
+             let cosine = half.portable_cos();
+             let product = dot(first, second);
+diff --git a/crates/cadmpeg-tessellate/src/count.rs b/crates/cadmpeg-tessellate/src/count.rs
+index e9fab77454..99bf299e8a 100644
+--- a/crates/cadmpeg-tessellate/src/count.rs
++++ b/crates/cadmpeg-tessellate/src/count.rs
+@@ -12,9 +12,22 @@
+ 
+ use cadmpeg_core::convert::truncate_f64_to_usize;
+ use cadmpeg_ir::compare::floats_agree;
++use cadmpeg_ir::math::portable::Portable;
+ 
+ pub(crate) const SPLIT_RATIO: f64 = 1e-3;
+ 
++/// What no one sees: a turn is only as fine as the options ask where it would
++/// otherwise stand further off than this share of the largest distance allowed.
++/// A tiny blend on a large part is left as coarse as [`COARSE`].
++const SEEN_RATIO: f64 = 0.08;
++pub(crate) const COARSE: f64 = 0.35;
++
++/// The largest turn in one step along something of this curvature.
++pub(crate) fn turn_step(curvature: f64, chord: f64, angle: f64) -> f64 {
++    let unseen = (8.0 * SEEN_RATIO * chord * curvature.abs()).sqrt();
++    if unseen.is_finite() { angle.max(unseen.min(COARSE)) } else { angle }
++}
++
+ pub(crate) fn ceil_count(x: f64) -> Option<usize> {
+     if !x.is_finite() {
+         return None;
+@@ -48,6 +61,22 @@ pub(crate) fn cmp_ranked(left: f64, right: f64) -> std::cmp::Ordering {
+     }
+ }
+ 
++/// Whether a turn that is over its limit shows, by how far the middle of it is
++/// off a straight line.
++pub(crate) fn turn_shows(sag: f64, chord: f64) -> bool {
++    sag > SEEN_RATIO * chord
++}
++
++/// The cosine of the turn that is too much however little it shows.
++pub(crate) fn coarse_cosine(angle: f64) -> f64 {
++    angle.max(COARSE).min(std::f64::consts::PI).portable_cos()
++}
++
++/// Whether the turn between two points this far apart is too much.
++pub(crate) fn turned(turn: f64, length: f64, chord: f64, angle: f64) -> bool {
++    turn > angle && (turn > COARSE || turn_shows(length * turn / 8.0, chord))
++}
++
+ pub(crate) fn exceeds_limit(error: f64, limit: f64) -> bool {
+     limit.is_finite() && error > limit * (1.0 + SPLIT_RATIO)
+ }
+diff --git a/crates/cadmpeg-tessellate/src/domain.rs b/crates/cadmpeg-tessellate/src/domain.rs
+index 40f72b28f4..e21767e77a 100644
+--- a/crates/cadmpeg-tessellate/src/domain.rs
++++ b/crates/cadmpeg-tessellate/src/domain.rs
+@@ -17,6 +17,7 @@ use cadmpeg_ir::numeric::planar::encloses;
+ use crate::plane::{cross, length, signed_area, sub, Uv};
+ use crate::refusal::Refusal;
+ 
++const NOTHING_RATIO: f64 = 1e-10;
+ const CLOSURE_RATIO: f64 = 1e-6;
+ const ONE_HEIGHT_RATIO: f64 = 1e-9;
+ const CELL_RATIO: f64 = 1e-6;
+@@ -98,14 +99,13 @@ fn kind(ring: &Ring, frame: &Frame) -> Result<Kind, Refusal> {
+ fn kind_unless_narrow(ring: &Ring, frame: &Frame) -> Result<Option<Kind>, Refusal> {
+     match kind(ring, frame) {
+         Ok(kind) => Ok(Some(kind)),
+-        Err(_) if narrow(ring, frame) => Ok(None),
++        Err(_) if narrow(&ring.nodes, frame) => Ok(None),
+         Err(refusal) => Err(refusal),
+     }
+ }
+ 
+-fn narrow(ring: &Ring, frame: &Frame) -> bool {
+-    let Some(points) = ring
+-        .nodes
++fn narrow(nodes: &[Node], frame: &Frame) -> bool {
++    let Some(points) = nodes
+         .iter()
+         .map(|node| node.point)
+         .collect::<Option<Vec<_>>>()
+@@ -129,10 +129,10 @@ fn narrow(ring: &Ring, frame: &Frame) -> bool {
+     perimeter > 0.0 && (x * x + y * y + z * z).sqrt() < frame.narrow * perimeter
+ }
+ 
+-/// Whether `ring` closes in the parameter plane of a surface with no
+-/// periodic parameter and runs clockwise there.
++/// Whether `ring` closes in the parameter plane of a surface that has ends, and
++/// runs clockwise there.
+ pub(crate) fn clockwise_on_open_carrier(ring: &Ring, frame: &Frame) -> Result<bool, Refusal> {
+-    if frame.periods.iter().any(Option::is_some) || ring.nodes.len() < 3 {
++    if ring.nodes.len() < 3 {
+         return Ok(false);
+     }
+     Ok(
+@@ -195,7 +195,13 @@ pub(crate) fn regions(rings: Vec<Ring>, frame: &Frame) -> Result<Vec<Region>, Re
+             flat = true;
+             continue;
+         }
+-        let area = signed_area(&uvs(&nodes));
++        let corners = uvs(&nodes);
++        let area = signed_area(&corners);
++        // (Out along a line and back again.)
++        if area.abs() <= NOTHING_RATIO * box_area(&corners) {
++            flat = true;
++            continue;
++        }
+         let whole = cell.is_some_and(|cell| (area.abs() / 2.0 - cell).abs() <= CELL_RATIO * cell);
+         if whole && area < 0.0 {
+             nodes = reversed(&nodes);
+@@ -226,6 +232,10 @@ pub(crate) fn regions(rings: Vec<Ring>, frame: &Frame) -> Result<Vec<Region>, Re
+             ));
+         };
+         if frame.periods.iter().all(Option::is_none) && reaches_side(domain, &holes) {
++            // A face that is only a line has no way round.
++            if holes.iter().all(|hole| narrow(hole, frame)) {
++                return Ok(Vec::new());
++            }
+             return Err(Refusal::misoriented(
+                 "a loop running against the face reaches a side of its surface's domain",
+             ));
+@@ -235,6 +245,14 @@ pub(crate) fn regions(rings: Vec<Ring>, frame: &Frame) -> Result<Vec<Region>, Re
+     assign(outers, holes, frame)
+ }
+ 
++fn box_area(corners: &[Uv]) -> f64 {
++    let extent = |axis: usize| {
++        let values = corners.iter().map(|corner| corner[axis]);
++        values.clone().fold(f64::NEG_INFINITY, f64::max) - values.fold(f64::INFINITY, f64::min)
++    };
++    extent(0) * extent(1)
++}
++
+ fn reaches_side(domain: [[f64; 2]; 2], holes: &[Vec<Node>]) -> bool {
+     holes.iter().flatten().any(|node| {
+         (0..2).any(|axis| {
+diff --git a/crates/cadmpeg-tessellate/src/face.rs b/crates/cadmpeg-tessellate/src/face.rs
+index 4867bdd049..9fdaf03320 100644
+--- a/crates/cadmpeg-tessellate/src/face.rs
++++ b/crates/cadmpeg-tessellate/src/face.rs
+@@ -22,9 +22,12 @@ use cadmpeg_core::decode::WorkBudget;
+ 
+ const JUNCTION_RATIO: f64 = 1e-7;
+ const FACE_WORK: usize = 1 << 28;
++const SLIVER_SHARE: f64 = 0.02;
+ const FOLDED_SHARE: f64 = 1e-3;
+ const DEGENERATE_AREA_RATIO: f64 = 1e-20;
+ const ISO_LINE_RATIO: f64 = 1e-9;
++/// (An edge that is a line of points is up to a twentieth of that off.)
++const SLACK_RATIO: f64 = 0.1;
+ 
+ /// One coedge of a face in the face's parameter plane, in traversal order.
+ #[derive(Debug, Clone, PartialEq)]
+@@ -147,7 +150,8 @@ pub(crate) fn tessellate_within(
+         .faces(face_id.as_str(), StandardIndex)
+         .ok_or_else(|| Refusal::new(format!("the face {face_id} is not in the model")))?;
+     let work = WorkBudget::new(limit);
+-    let carrier = Carrier::new(index, &work, scope.admission, &face.surface)?;
++    let mut carrier = Carrier::new(index, &work, scope.admission, &face.surface)?;
++    carrier.slack = options.chord * SLACK_RATIO;
+     let sense = if face.sense == Sense::Reversed {
+         -1.0
+     } else {
+@@ -187,6 +191,7 @@ pub(crate) fn tessellate_within(
+     let mut fixed = Vec::new();
+     let mut facets = Vec::new();
+     for region in regions {
++        let first_corner = mesh.uv.len();
+         let mut rings_by_index = Vec::new();
+         for nodes in std::iter::once(&region.outer).chain(&region.holes) {
+             let start = mesh.uv.len();
+@@ -235,6 +240,30 @@ pub(crate) fn tessellate_within(
+                 continue;
+             }
+         }
++        // (As far apart as they are on the surface.)
++        let stretch = mesh.typical_scales(first_corner);
++        let lifted: Vec<Uv> = mesh
++            .uv
++            .iter()
++            .map(|uv| [uv[0] * stretch[0], uv[1] * stretch[1]])
++            .collect();
++        let long = rings_by_index
++            .is_empty()
++            .then(|| crate::triangulate::strip(&lifted, &outer, options.chord))
++            .flatten();
++        if let Some((triangles, sides)) = long {
++            for (at, &corner) in outer.iter().enumerate() {
++                let next = outer[(at + 1) % outer.len()];
++                if fixed[corner] == Some(next) {
++                    fixed[corner] = None;
++                }
++            }
++            for [from, to] in sides {
++                fixed[from] = Some(to);
++            }
++            facets.extend(triangles);
++            continue;
++        }
+         let triangles = triangulate(Rings {
+             points: &mesh.uv,
+             outer,
+@@ -259,11 +288,21 @@ pub(crate) fn tessellate_within(
+     }
+     let mut refinement_exhausted =
+         !structured && !planar && mesh.refine(&carrier, &limits, grid.as_ref())?;
+-    if let Some(original) = unrefined.filter(|_| mesh.folded()) {
+-        mesh = original;
+-        mesh.anisotropy = [1.0, 1.0];
+-        mesh.flip()?;
+-        refinement_exhausted = mesh.refine(&carrier, &limits, grid.as_ref())?;
++    let share = mesh.folded_share();
++    if let Some(mut original) = unrefined.filter(|_| share > 0.0) {
++        original.anisotropy = [1.0, 1.0];
++        original.flip()?;
++        // (A few slivers along its sides are not worth more triangles.)
++        let few = share <= SLIVER_SHARE;
++        let limits = Limits {
++            max_vertices: if few { mesh.uv.len() } else { limits.max_vertices },
++            ..limits
++        };
++        let exhausted = original.refine(&carrier, &limits, grid.as_ref())?;
++        if !few || (!exhausted && original.uv.len() < limits.max_vertices) {
++            mesh = original;
++            refinement_exhausted = exhausted;
++        }
+     }
+     if (work.exhausted() || work.remaining() == 0) && mesh.folded_share() > FOLDED_SHARE {
+         return Err(Refusal::new(
+@@ -353,7 +392,12 @@ fn cone_fan(
+         };
+         if (b[0] - a[0]) * (apex - level) <= 0.0
+             || (b[0] - a[0]).abs() > std::f64::consts::PI
+-            || crate::plane::angle(first, second) > options.angle
++            || crate::count::turned(
++                crate::plane::angle(first, second),
++                crate::plane::distance(mesh.points[i], mesh.points[j]),
++                options.chord,
++                options.angle,
++            )
+             || crate::plane::distance(middle, crate::plane::mid3(mesh.points[i], mesh.points[j]))
+                 > options.chord
+         {
+@@ -483,7 +527,7 @@ fn torus_strip(
+     let initial_rows = if curv_v > 0.0 && options.chord > 0.0 && options.angle > 0.0 {
+         let allowed = (8.0 * options.chord / curv_v)
+             .sqrt()
+-            .min(options.angle / curv_v)
++            .min(crate::count::turn_step(curv_v, options.chord, options.angle) / curv_v)
+             .min(length_v);
+         crate::count::ceil_count(length_v / allowed)
+             .unwrap_or(1)
+@@ -648,7 +692,8 @@ fn torus_strip(
+                     ok = false;
+                     break;
+                 };
+-                if crate::plane::angle(np, nq) > options.angle {
++                let length = crate::plane::distance(get_point(p), get_point(q));
++                if crate::count::turned(crate::plane::angle(np, nq), length, options.chord, options.angle) {
+                     ok = false;
+                     break;
+                 }
+@@ -764,7 +809,7 @@ fn layout<'ir>(
+         .map(|traced| ring(traced, left))
+         .collect();
+     if let Some(outer) = declared_outer.and_then(|at| rings.get(at)) {
+-        if clockwise_on_open_carrier(outer, &frame)? {
++        if has_ends(carrier)? && clockwise_on_open_carrier(outer, &frame)? {
+             return Err(Refusal::misoriented(
+                 "the declared outer loop runs clockwise around the face",
+             ));
+@@ -773,6 +818,38 @@ fn layout<'ir>(
+     Ok((traced_loops, regions(rings, &frame)?))
+ }
+ 
++/// Whether the surface ends somewhere, so that no face is all of it but what a
++/// loop goes round: a patch does, and a tube, but not a ball or a ring.
++fn has_ends(carrier: &Carrier<'_, '_>) -> Result<bool, Refusal> {
++    let axis = match carrier.periods {
++        [None, None] => return Ok(true),
++        [Some(_), Some(_)] => return Ok(false),
++        [None, _] => 0,
++        [_, None] => 1,
++    };
++    if carrier.apex.is_some() || !carrier.pole_circles.is_empty() {
++        return Ok(false);
++    }
++    let Some(domain) = carrier.domain else {
++        return Ok(true);
++    };
++    // (A tube can close to a point at both.)
++    for end in domain[axis] {
++        let at = |share: f64| {
++            let mut uv = [end, end];
++            uv[1 - axis] = domain[1 - axis][0] + (domain[1 - axis][1] - domain[1 - axis][0]) * share;
++            carrier.point(uv)
++        };
++        if let (Some(first), Some(second), Some(third)) = (at(0.0)?, at(0.3)?, at(0.6)?) {
++            let round = crate::plane::distance(first, second).max(crate::plane::distance(first, third));
++            if round > carrier.size * 1e-6 {
++                return Ok(true);
++            }
++        }
++    }
++    Ok(false)
++}
++
+ fn on_iso_line(uv: &[Uv], scales: &[[f64; 2]], corners: [usize; 3]) -> bool {
+     let mut spread = [0.0_f64; 2];
+     for (axis, width) in spread.iter_mut().enumerate() {
+diff --git a/crates/cadmpeg-tessellate/src/refine.rs b/crates/cadmpeg-tessellate/src/refine.rs
+index 68bea8e1fb..b5fc30e7a9 100644
+--- a/crates/cadmpeg-tessellate/src/refine.rs
++++ b/crates/cadmpeg-tessellate/src/refine.rs
+@@ -23,8 +23,13 @@ const SMALLEST_AREA_RATIO: f64 = 1e-14;
+ const FLIP_PASSES: usize = 32;
+ const FLIP_SLACK_SINE: f64 = 1e-9;
+ const WALK_STEPS: usize = 4096;
++const MOST_FLIPS: usize = 1 << 20;
+ const LEGALIZE_STEPS: usize = 4096;
+ const ANISOTROPY_SAMPLES: u8 = 2;
++const SPLINE_SAMPLES: u8 = 8;
++const CREASE_COSINE: f64 = 0.62;
++const CREASE_REACH_SQ: f64 = 16.0;
++const SLIDE_SQ: f64 = 0.04;
+ const ANISOTROPY_REGULAR_RATIO: f64 = 1e-2;
+ const COLLAPSED_RATIO: f64 = 1e-9;
+ 
+@@ -164,9 +169,8 @@ pub(crate) fn adjacency(
+ }
+ 
+ pub(crate) struct Grid {
+-    low: Uv,
+     step: Uv,
+-    lines: [usize; 2],
++    lines: [Vec<f64>; 2],
+ }
+ 
+ fn dist_sq(a: Point3, b: Point3) -> f64 {
+@@ -257,6 +261,7 @@ impl Mesh {
+         let limit_sq = (limits.chord * (1.0 + SPLIT_RATIO)).powi(2);
+         let angle = limits.angle * (1.0 + SPLIT_RATIO);
+         let cosine = angle.min(std::f64::consts::PI).portable_cos();
++        let coarse = crate::count::coarse_cosine(angle);
+         let mut exhausted = self.uv.len() >= limits.max_vertices;
+         let mut queue: Vec<_> = (0..self.triangles.len()).collect();
+         for tri in &mut self.triangles {
+@@ -269,15 +274,25 @@ impl Mesh {
+             let sides = [(a, b), (b, c), (c, a)];
+             let turned = |from: usize, to: usize| {
+                 matches!((self.normals[from], self.normals[to]),
+-                    (Some(first), Some(second)) if angle < std::f64::consts::PI && dot(first, second) < cosine)
++                    (Some(first), Some(second)) if angle < std::f64::consts::PI && {
++                        let along = dot(first, second);
++                        let far = dist_sq(self.points[from], self.points[to]);
++                        // (Over a sharp crease it stays as much however near
++                        // they are.)
++                        along < cosine
++                            && !(along < CREASE_COSINE && far < CREASE_REACH_SQ * chord_sq)
++                            && (along < coarse
++                                || crate::count::turn_shows(
++                                    (2.0 * (1.0 - along) * far).sqrt() / 8.0,
++                                    limits.chord,
++                                ))
++                    })
+             };
+             let centre = [0, 1].map(|i| (self.uv[a][i] + self.uv[b][i] + self.uv[c][i]) / 3.0);
+             let centred = |mesh: &Self| -> Result<bool, Refusal> {
+                 Ok(carrier.point_uncached(centre)?.is_none_or(|on| {
+-                    dist_sq(
+-                        on,
+-                        centroid3(mesh.points[a], mesh.points[b], mesh.points[c]),
+-                    ) <= limit_sq
++                    let corners = [mesh.points[a], mesh.points[b], mesh.points[c]];
++                    off_flat_sq(on, corners) <= limit_sq
+                 }))
+             };
+             let near = sides
+@@ -288,7 +303,12 @@ impl Mesh {
+                     .iter()
+                     .all(|&side| self.metric_sq(side, [1.0, 1.0]) <= limit_sq)
+                     || centred(self)?);
+-            if short && !self.faces_away([a, b, c]) {
++            // (Beside a sharp crease, a corner can have the normal of the other
++            // side however small the triangle is.)
++            let least = sides
++                .iter()
++                .all(|&(from, to)| dist_sq(self.points[from], self.points[to]) <= CREASE_REACH_SQ * chord_sq);
++            if short && (least || !self.faces_away([a, b, c])) {
+                 continue;
+             }
+             let mut missing = 0_u8;
+@@ -301,7 +321,7 @@ impl Mesh {
+                         || carrier
+                             .point(midpoint(self.uv[from], self.uv[to]))?
+                             .is_some_and(|point| {
+-                                dist_sq(point, mid3(self.points[from], self.points[to])) > limit_sq
++                                off_line_sq(point, self.points[from], self.points[to]) > limit_sq
+                             })
+                     {
+                         missing |= 1 << k;
+@@ -315,7 +335,7 @@ impl Mesh {
+             }
+             let within = short || (missing == 0 && !near && centred(self)?);
+             if within {
+-                if !self.faces_away([a, b, c]) {
++                if least || !self.faces_away([a, b, c]) {
+                     continue;
+                 }
+                 let first = Side::first(at)?;
+@@ -410,7 +430,10 @@ impl Mesh {
+                 }
+             }
+         }
+-        for _ in 0..FLIP_PASSES * queue.len() {
++        // (A fan between two long rows of vertices takes as many as its square.)
++        let sides = queue.len();
++        let most = (FLIP_PASSES * sides).max(sides.saturating_mul(sides).min(MOST_FLIPS));
++        for _ in 0..most {
+             let Some(side) = queue.pop_front() else {
+                 break;
+             };
+@@ -629,24 +652,29 @@ impl Mesh {
+             if curvature > 0.0 {
+                 (8.0 * limits.chord / curvature)
+                     .sqrt()
+-                    .min(limits.angle / curvature)
++                    .min(crate::count::turn_step(curvature, limits.chord, limits.angle) / curvature)
+                     .min(extent)
+             } else {
+                 extent
+             }
+         };
+-        let mut bending = [0.0_f64; 2];
+-        let mut needed = [0.0_f64; 2];
++        let mut bent = [Vec::new(), Vec::new()];
++        let mut counts = [Vec::new(), Vec::new()];
+         let mut extent = [0.0_f64; 2];
+         let mut speed = [[f64::INFINITY, 0.0_f64]; 2];
++        let samples = if carrier.of_splines() {
++            SPLINE_SAMPLES
++        } else {
++            ANISOTROPY_SAMPLES
++        };
+         let samples_u = if carrier.axially_symmetric() {
+             0
+         } else {
+-            ANISOTROPY_SAMPLES
++            samples
+         };
+         for i in 0..=samples_u {
+-            for j in 0..=ANISOTROPY_SAMPLES {
+-                let fraction = |k: u8| f64::from(k) / f64::from(ANISOTROPY_SAMPLES);
++            for j in 0..=samples {
++                let fraction = |k: u8| f64::from(k) / f64::from(samples);
+                 let uv = [
+                     low[0] + (high[0] - low[0]) * fraction(i),
+                     low[1] + (high[1] - low[1]) * fraction(j),
+@@ -656,9 +684,9 @@ impl Mesh {
+                     let span = high[axis] - low[axis];
+                     let curvature = carrier.curvature(uv, axis, span, scale[axis])?.abs();
+                     let length = span * scale[axis];
+-                    bending[axis] = bending[axis].max(curvature);
++                    bent[axis].push(curvature);
+                     extent[axis] = extent[axis].max(length);
+-                    needed[axis] = needed[axis].max(length / span_within(curvature, length));
++                    counts[axis].push(length / span_within(curvature, length));
+                     speed[axis] = [
+                         speed[axis][0].min(scale[axis]),
+                         speed[axis][1].max(scale[axis]),
+@@ -666,6 +694,31 @@ impl Mesh {
+                 }
+             }
+         }
++        // A spline can turn sharply at one place, which is refined by itself:
++        // the whole face isn't as fine as that needs.
++        let typical = |mut values: Vec<f64>| {
++            values.retain(|value| value.is_finite());
++            values.sort_by(f64::total_cmp);
++            let last = values.len().saturating_sub(1);
++            let at = if carrier.of_splines() { last * 3 / 4 } else { last };
++            values.get(at).copied().unwrap_or(0.0)
++        };
++        let bending = bent.map(typical);
++        // As many steps as it takes along a line, where it bends more in some
++        // places than in others: the mean of what each place would need.
++        let lines = usize::from(samples) + 1;
++        let mut axis = 0..;
++        let needed = counts.map(|counts| {
++            let axis = axis.next().unwrap_or(0);
++            if !carrier.of_splines() || counts.len() != lines * lines {
++                return typical(counts);
++            }
++            let mean = |line: usize| {
++                let along = (0..lines).map(|k| counts[if axis == 0 { k * lines + line } else { line * lines + k }]);
++                along.sum::<f64>() / cadmpeg_core::convert::f64_from_index(lines).unwrap_or(1.0)
++            };
++            typical((0..lines).map(mean).collect())
++        });
+         let regular = speed
+             .iter()
+             .all(|[slowest, fastest]| *slowest > ANISOTROPY_REGULAR_RATIO * fastest);
+@@ -684,18 +737,44 @@ impl Mesh {
+             1.0
+         };
+         let spans = [0, 1].map(|i| ceil_count(diagonal * needed[i]).unwrap_or(1).max(1));
+-        let lines = spans.map(|count| count - 1);
+-        if lines.contains(&0)
++        let step = [0, 1].map(|i| {
++            (high[i] - low[i]) / cadmpeg_core::convert::f64_from_index(spans[i]).unwrap_or(1.0)
++        });
++        if spans[0]
++            .checked_mul(spans[1])
++            .is_none_or(|n| n > limits.max_vertices)
++        {
++            return Ok(None);
++        }
++        // Even lines, but one of them along each fold.
++        let mut axis = 0..;
++        let lines = spans.map(|count| {
++            let i = axis.next().unwrap_or(0);
++            let mut at: Vec<f64> = (1..count)
++                .map(|k| {
++                    low[i] + step[i] * cadmpeg_core::convert::f64_from_index(k).unwrap_or_default()
++                })
++                .collect();
++            let folds = || {
++                carrier.creases[i]
++                    .iter()
++                    .copied()
++                    .filter(|fold| *fold > low[i] && *fold < high[i])
++            };
++            at.retain(|line| folds().all(|fold| (line - fold).abs() > step[i] * 0.4));
++            at.extend(folds());
++            at.sort_by(f64::total_cmp);
++            at
++        });
++        if lines.iter().any(Vec::is_empty)
+             || lines[0]
+-                .checked_mul(lines[1])
++                .len()
++                .checked_mul(lines[1].len())
+                 .is_none_or(|n| n > limits.max_vertices / 2)
+         {
+             return Ok(None);
+         }
+-        let step = [0, 1].map(|i| {
+-            (high[i] - low[i]) / cadmpeg_core::convert::f64_from_index(spans[i]).unwrap_or(1.0)
+-        });
+-        Ok(Some(Grid { low, step, lines }))
++        Ok(Some(Grid { step, lines }))
+     }
+ 
+     fn seed(
+@@ -706,24 +785,17 @@ impl Mesh {
+         stack: &mut Vec<Side>,
+     ) -> Result<(), Refusal> {
+         let Grid {
+-            low,
+             step,
+             lines: [columns, rows],
+-        } = *grid;
++        } = grid;
+         let mut hint = 0;
+         let mut queue = Vec::new();
+-        for column in 1..=columns {
+-            for row in 1..=rows {
++        for &column in columns {
++            for &row in rows {
+                 if self.uv.len() >= limits.max_vertices {
+                     return Ok(());
+                 }
+-                let uv = [
+-                    low[0]
+-                        + step[0]
+-                            * cadmpeg_core::convert::f64_from_index(column).unwrap_or_default(),
+-                    low[1]
+-                        + step[1] * cadmpeg_core::convert::f64_from_index(row).unwrap_or_default(),
+-                ];
++                let uv = [column, row];
+                 let Some(at) = self.locate(hint, uv) else {
+                     continue;
+                 };
+@@ -780,14 +852,22 @@ impl Mesh {
+             <= COLLAPSED_RATIO * longest
+     }
+ 
+-    pub(crate) fn stretched(&self) -> bool {
+-        self.anisotropy != [1.0, 1.0]
++    /// How long a step in each parameter is on the surface, in the middle of
++    /// what the vertices from `first` on say.
++    pub(crate) fn typical_scales(&self, first: usize) -> [f64; 2] {
++        [0, 1].map(|axis| {
++            let mut all: Vec<f64> = self.scales[first..]
++                .iter()
++                .map(|scale| scale[axis])
++                .filter(|scale| scale.is_finite() && *scale > 0.0)
++                .collect();
++            all.sort_by(f64::total_cmp);
++            all.get(all.len() / 2).copied().unwrap_or(1.0)
++        })
+     }
+ 
+-    pub(crate) fn folded(&self) -> bool {
+-        self.triangles
+-            .iter()
+-            .any(|tri| self.faces_away(tri.corners()))
++    pub(crate) fn stretched(&self) -> bool {
++        self.anisotropy != [1.0, 1.0]
+     }
+ 
+     pub(crate) fn folded_share(&self) -> f64 {
+@@ -825,5 +905,42 @@ impl Mesh {
+     }
+ }
+ 
++/// How far a point of the surface halfway along a side is from the side,
++/// squared. It may lie nearer to one end, where the surface's parameters are
++/// uneven, as long as it is still about halfway.
++fn off_line_sq(on: Point3, from: Point3, to: Point3) -> f64 {
++    let gap = crate::plane::sub(on, mid3(from, to));
++    let side = crate::plane::sub(to, from);
++    let whole = crate::plane::dot(gap, gap);
++    let side_sq = crate::plane::dot(side, side);
++    if side_sq <= f64::MIN_POSITIVE {
++        return whole;
++    }
++    let slid = crate::plane::dot(gap, side).powi(2) / side_sq;
++    if slid <= SLIDE_SQ * side_sq {
++        (whole - slid).max(0.0)
++    } else {
++        whole
++    }
++}
++
++/// The same for a point in the middle of a triangle, from the triangle's plane.
++fn off_flat_sq(on: Point3, [a, b, c]: [Point3; 3]) -> f64 {
++    let gap = crate::plane::sub(on, centroid3(a, b, c));
++    let facing = crate::plane::cross(crate::plane::sub(b, a), crate::plane::sub(c, a));
++    let whole = crate::plane::dot(gap, gap);
++    let facing_sq = crate::plane::dot(facing, facing);
++    if facing_sq <= f64::MIN_POSITIVE {
++        return whole;
++    }
++    let off = crate::plane::dot(gap, facing).powi(2) / facing_sq;
++    let longest = dist_sq(a, b).max(dist_sq(b, c)).max(dist_sq(c, a));
++    if whole - off <= SLIDE_SQ * longest {
++        off
++    } else {
++        whole
++    }
++}
++
+ #[cfg(test)]
+ mod tests;
+diff --git a/crates/cadmpeg-tessellate/src/surface.rs b/crates/cadmpeg-tessellate/src/surface.rs
+index 9565acb479..6999b5472b 100644
+--- a/crates/cadmpeg-tessellate/src/surface.rs
++++ b/crates/cadmpeg-tessellate/src/surface.rs
+@@ -42,6 +42,8 @@ const PROJECTION_TRIALS: usize = 8;
+ const SEED_GRID: u8 = 16;
+ const CURVATURE_STEP: f64 = 1e-3;
+ const SINGULAR_RATIO: f64 = 1e-9;
++const CREASE_STEP: f64 = 1e-7;
++const CREASE_ANGLE: f64 = 0.35;
+ 
+ pub(crate) struct VertexSample {
+     pub(crate) point: Point3,
+@@ -49,6 +51,19 @@ pub(crate) struct VertexSample {
+     pub(crate) scales: [f64; 2],
+ }
+ 
++/// The knots inside a domain where a spline may be bent sharply.
++pub(crate) fn sharp_knots(knots: &[f64], degree: u32, [low, high]: [f64; 2]) -> Vec<f64> {
++    let degree = usize::try_from(degree).unwrap_or(usize::MAX).max(1);
++    let mut sharp: Vec<f64> = Vec::new();
++    for (k, &knot) in knots.iter().enumerate() {
++        let repeats = knots[k..].iter().take_while(|next| **next == knot).count();
++        if repeats >= degree && knot > low && knot < high && sharp.last() != Some(&knot) {
++            sharp.push(knot);
++        }
++    }
++    sharp
++}
++
+ fn rigid_basis(geometry: &SolvedSurfaceGeometry) -> Option<&SolvedSurfaceGeometry> {
+     match geometry {
+         SolvedSurfaceGeometry::Transformed(p) if p.transform().is_proper_rigid() => {
+@@ -59,6 +74,20 @@ fn rigid_basis(geometry: &SolvedSurfaceGeometry) -> Option<&SolvedSurfaceGeometr
+     }
+ }
+ 
++/// Points on a surface over even steps of a part of its parameters.
++type PointsOn = (u8, [[f64; 2]; 2], Vec<(Uv, Point3)>);
++
++fn nearest_of(points: &[(Uv, Point3)], point: Point3) -> Option<Uv> {
++    let mut best: Option<(f64, Uv)> = None;
++    for &(uv, on) in points {
++        let gap = distance(on, point);
++        if best.is_none_or(|(nearest, _)| gap < nearest) {
++            best = Some((gap, uv));
++        }
++    }
++    best.map(|(_, uv)| uv)
++}
++
+ pub(crate) struct Carrier<'t, 'ir> {
+     pub(crate) index: &'t ModelIndex<'ir>,
+     pub(crate) work: &'t WorkBudget,
+@@ -69,9 +98,16 @@ pub(crate) struct Carrier<'t, 'ir> {
+     pub(crate) periods: [Option<f64>; 2],
+     pub(crate) domain: Option<[[f64; 2]; 2]>,
+     pub(crate) size: f64,
++    /// How far off it a point of an edge may be without another place on it
++    /// being looked for. (That takes long, and an edge that is a line of points
++    /// is always a little off.)
++    pub(crate) slack: f64,
++    grids: RefCell<Vec<PointsOn>>,
+     pub(crate) normal_sign: f64,
+     pub(crate) apex: Option<f64>,
+     pub(crate) pole_circles: Vec<f64>,
++    /// Where a spline folds sharply, all along a line of one parameter.
++    pub(crate) creases: [Vec<f64>; 2],
+     sweep: Option<(SweptSurface<'ir>, [f64; 2])>,
+     vertex_blend: Option<&'ir cadmpeg_ir::geometry::surface_payloads::VertexBlendSurfacePayload>,
+     points: RefCell<HashMap<[u64; 2], Option<Point3>, FastBuildHasher>>,
+@@ -147,9 +183,12 @@ impl<'t, 'ir> Carrier<'t, 'ir> {
+             periods: [None, None],
+             domain: None,
+             size: 1.0,
++            slack: 0.0,
++            grids: RefCell::default(),
+             normal_sign: 1.0,
+             apex: None,
+             pole_circles: Vec::new(),
++            creases: [Vec::new(), Vec::new()],
+             sweep: None,
+             vertex_blend: None,
+             points: RefCell::new(HashMap::default()),
+@@ -264,6 +303,7 @@ impl<'t, 'ir> Carrier<'t, 'ir> {
+         }
+         if let Some(SolvedSurfaceGeometry::Nurbs(nurbs)) = solved.map(basis) {
+             carrier.detect_closure(nurbs)?;
++            carrier.detect_creases(nurbs)?;
+         }
+         Ok(carrier)
+     }
+@@ -297,6 +337,48 @@ impl<'t, 'ir> Carrier<'t, 'ir> {
+         Ok(())
+     }
+ 
++    fn detect_creases(&mut self, nurbs: &NurbsSurface) -> Result<(), Refusal> {
++        let Some(domain) = self.domain else {
++            return Ok(());
++        };
++        let lanes = [
++            sharp_knots(nurbs.u_knots(), nurbs.u_degree(), domain[0]),
++            sharp_knots(nurbs.v_knots(), nurbs.v_degree(), domain[1]),
++        ];
++        for (axis, lane) in lanes.into_iter().enumerate() {
++            let [low, high] = domain[1 - axis];
++            let step = (domain[axis][1] - domain[axis][0]) * CREASE_STEP;
++            for knot in lane {
++                let mut folds = false;
++                for share in [0.05, 0.5, 0.95] {
++                    let along = low + (high - low) * share;
++                    let at = |value: f64| {
++                        let mut uv = [along, along];
++                        uv[axis] = value;
++                        uv
++                    };
++                    let sides = (self.normal(at(knot - step))?, self.normal(at(knot + step))?);
++                    if let (Some(before), Some(after)) = sides {
++                        folds |= angle(before, after) > CREASE_ANGLE;
++                    }
++                }
++                if folds {
++                    self.creases[axis].push(knot);
++                }
++            }
++        }
++        Ok(())
++    }
++
++    fn on_crease(&self, uv: Uv) -> bool {
++        (0..2).any(|axis| {
++            let width = self.domain.map_or(0.0, |domain| domain[axis][1] - domain[axis][0]);
++            self.creases[axis]
++                .iter()
++                .any(|knot| (uv[axis] - knot).abs() <= width * 1e-6)
++        })
++    }
++
+     pub(crate) fn planar(&self) -> bool {
+         matches!(
+             self.solved.map(basis),
+@@ -304,6 +386,13 @@ impl<'t, 'ir> Carrier<'t, 'ir> {
+         )
+     }
+ 
++    pub(crate) fn of_splines(&self) -> bool {
++        matches!(
++            self.solved.map(basis),
++            Some(SolvedSurfaceGeometry::Nurbs(_))
++        )
++    }
++
+     fn in_domain(&self, uv: Uv) -> Uv {
+         let (Some(SolvedSurfaceGeometry::Nurbs(_)), Some(domain)) =
+             (self.solved.map(basis), self.domain)
+@@ -407,7 +496,9 @@ impl<'t, 'ir> Carrier<'t, 'ir> {
+         boundary: Option<Point3>,
+     ) -> Result<Option<VertexSample>, Refusal> {
+         if let Some(p) = self.partials(uv)? {
+-            let normal = if self.apex.is_some_and(|apex| floats_agree(apex, uv[1])) {
++            let normal = if self.apex.is_some_and(|apex| floats_agree(apex, uv[1]))
++                || self.on_crease(uv)
++            {
+                 None
+             } else {
+                 crate::plane::unit(cross(p.du, p.dv))
+@@ -587,8 +678,12 @@ impl<'t, 'ir> Carrier<'t, 'ir> {
+         } else {
+             MISS_RATIO
+         };
+-        if gap(found)? > miss * self.size {
+-            if let Some(start) = self.nearest_grid_point(domain, DENSE_GRID, point)? {
++        // (Few are left for the second grid, which takes fifteen times as long.)
++        for steps in [SEED_GRID, DENSE_GRID] {
++            if gap(found)? <= (miss * self.size).max(self.slack) {
++                break;
++            }
++            if let Some(start) = self.nearest_grid_point(domain, steps, point)? {
+                 if let Some(again) = project(Some(start))? {
+                     if gap(again)? < gap(found)? {
+                         found = again;
+@@ -658,7 +753,11 @@ impl<'t, 'ir> Carrier<'t, 'ir> {
+         steps: u8,
+         point: Point3,
+     ) -> Result<Option<Uv>, Refusal> {
+-        let mut best: Option<(f64, Uv)> = None;
++        // (A face asks for the same grid again for each point of its edges.)
++        if let Some(grid) = self.grids.borrow().iter().find(|grid| grid.0 == steps && grid.1 == domain) {
++            return Ok(nearest_of(&grid.2, point));
++        }
++        let mut points = Vec::with_capacity((usize::from(steps) + 1).pow(2));
+         for i in 0..=steps {
+             for j in 0..=steps {
+                 let at = |[low, high]: [f64; 2], step: u8| {
+@@ -674,14 +773,13 @@ impl<'t, 'ir> Carrier<'t, 'ir> {
+                     }
+                 }
+                 if let Some(on) = self.point(uv)? {
+-                    let gap = distance(on, point);
+-                    if best.is_none_or(|(nearest, _)| gap < nearest) {
+-                        best = Some((gap, uv));
+-                    }
++                    points.push((uv, on));
+                 }
+             }
+         }
+-        Ok(best.map(|(_, uv)| uv))
++        let nearest = nearest_of(&points, point);
++        self.grids.borrow_mut().push((steps, domain, points));
++        Ok(nearest)
+     }
+ 
+     pub(crate) fn project(&self, point: Point3, seed: Uv) -> Result<Option<Uv>, Refusal> {
+diff --git a/crates/cadmpeg-tessellate/src/triangulate.rs b/crates/cadmpeg-tessellate/src/triangulate.rs
+index a42c99bcb2..57a0138d96 100644
+--- a/crates/cadmpeg-tessellate/src/triangulate.rs
++++ b/crates/cadmpeg-tessellate/src/triangulate.rs
+@@ -176,6 +176,92 @@ fn simple(points: &[Uv], ring: &[usize]) -> bool {
+     true
+ }
+ 
++/// The triangles of a long strip and the sides of it that they have, or `None`
++/// for a ring that isn't one.
++///
++/// Such a ring, like the flank of a thread that goes round hundreds of times,
++/// has thousands of corners along two lines. Ears clipped from it span all its
++/// length, and mending that by flips takes the square of their count. Where
++/// its edges meet it can also step back by the tolerance of the file (up to
++/// `slack`), so that it crosses itself and has no whole triangulation. Corners
++/// on the two sides are joined from one end to the other instead, without
++/// those that step back.
++pub(crate) fn strip(points: &[Uv], ring: &[usize], slack: f64) -> Option<(Vec<[usize; 3]>, Vec<[usize; 2]>)> {
++    const LEAST_CORNERS: usize = 64;
++    const LONG: f64 = 20.0;
++    const ROUNDING: f64 = 1e-3;
++    if ring.len() < LEAST_CORNERS {
++        return None;
++    }
++    let [low, high] = [f64::min, f64::max].map(|pick: fn(f64, f64) -> f64| {
++        [0, 1].map(|axis| ring.iter().map(|&at| points[at][axis]).reduce(pick).unwrap_or(0.0))
++    });
++    let extent = [high[0] - low[0], high[1] - low[1]];
++    let axis = usize::from(extent[1] > extent[0]);
++    if extent[axis] <= LONG * extent[1 - axis] {
++        return None;
++    }
++    let along = |at: usize| points[ring[at]][axis];
++    // (A tube's corners are all at its two ends.)
++    let margin = extent[axis] * 0.01;
++    let between = (0..ring.len())
++        .filter(|&at| along(at) > low[axis] + margin && along(at) < high[axis] - margin)
++        .count();
++    if between * 2 < ring.len() {
++        return None;
++    }
++    let by_place = |a: &usize, b: &usize| along(*a).total_cmp(&along(*b));
++    let first = (0..ring.len()).min_by(by_place)?;
++    let last = (0..ring.len()).max_by(by_place)?;
++    // One side runs with the ring and the other against it.
++    let side = |step: usize| -> Option<Vec<usize>> {
++        let mut kept = vec![first];
++        let mut at = first;
++        while at != last {
++            at = (at + step) % ring.len();
++            let ahead = along(at) - along(kept[kept.len() - 1]);
++            if ahead > 0.0 || at == last {
++                kept.push(at);
++            } else if ahead < -slack {
++                return None;
++            }
++        }
++        Some(kept)
++    };
++    let (with, against) = (side(1)?, side(ring.len() - 1)?);
++    let mut triangles = Vec::with_capacity(with.len() + against.len());
++    let (mut i, mut j) = (0, 0);
++    let mut turned = 0.0;
++    let mut covered = 0.0;
++    while i + 1 < with.len() || j + 1 < against.len() {
++        let further = j + 1 >= against.len()
++            || (i + 1 < with.len() && along(with[i + 1]) <= along(against[j + 1]));
++        let corners = if further {
++            i += 1;
++            [with[i - 1], with[i], against[j]]
++        } else {
++            j += 1;
++            [with[i], against[j], against[j - 1]]
++        };
++        let [a, b, c] = corners.map(|at| ring[at]);
++        let area = cross2(points[a], points[b], points[c]);
++        if area > 0.0 {
++            covered += area;
++            triangles.push([a, b, c]);
++        } else {
++            turned -= area;
++        }
++    }
++    let whole = ring_area(points, ring);
++    let near = |a: f64, b: f64| (a - b).abs() <= ROUNDING * whole;
++    if whole <= 0.0 || !near(covered, whole) || !near(turned, 0.0) {
++        return None;
++    }
++    let mut sides: Vec<[usize; 2]> = with.windows(2).map(|pair| [ring[pair[0]], ring[pair[1]]]).collect();
++    sides.extend(against.windows(2).map(|pair| [ring[pair[1]], ring[pair[0]]]));
++    Some((triangles, sides))
++}
++
+ /// The counterclockwise triangles of a region.
+ pub(crate) fn triangulate(rings: Rings<'_>) -> Result<Vec<[usize; 3]>, Refusal> {
+     let points = rings.points;

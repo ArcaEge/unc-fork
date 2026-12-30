@@ -1,12 +1,13 @@
 # cadmpeg (https://github.com/cadmpeg/cadmpeg) with the few functions that
-# JavaScript calls. A workspace of its own, since it takes far longer to build
-# than unc's Rust and is a module of its own.
+# JavaScript calls to write other CAD programs' files. A workspace of its own,
+# since it takes far longer to build than unc's Rust and is modules of its own.
+# (What reads files is in ../cadmpeg-readers/, made of a newer cadmpeg.)
 [workspace]
 exclude = ["source"]
 
 [package]
 name = "unc-cadmpeg"
-description = "cadmpeg's readers and writers as a WebAssembly module, for unc"
+description = "cadmpeg's writers as a WebAssembly module, for unc"
 version = "0.2.0"
 edition = "2021"
 license = "GPL-3.0-only"
@@ -18,35 +19,15 @@ crate-type = ["cdylib"]
 
 [dependencies]
 # (Where scripts/build-cadmpeg.mjs puts cadmpeg's own source.)
-cadmpeg-codec-3dxml = { path = "source/crates/cadmpeg-codec-3dxml", optional = true }
-cadmpeg-codec-alibre = { path = "source/crates/cadmpeg-codec-alibre", optional = true }
-cadmpeg-codec-catia = { path = "source/crates/cadmpeg-codec-catia", optional = true }
-cadmpeg-codec-creo = { path = "source/crates/cadmpeg-codec-creo", optional = true }
-cadmpeg-codec-dwg = { path = "source/crates/cadmpeg-codec-dwg", optional = true }
-cadmpeg-codec-edrawings = { path = "source/crates/cadmpeg-codec-edrawings", optional = true }
 cadmpeg-codec-f3d = { path = "source/crates/cadmpeg-codec-f3d", optional = true }
 cadmpeg-codec-freecad = { path = "source/crates/cadmpeg-codec-freecad", optional = true }
 cadmpeg-codec-iges = { path = "source/crates/cadmpeg-codec-iges", optional = true }
-cadmpeg-codec-inventor = { path = "source/crates/cadmpeg-codec-inventor", optional = true }
-cadmpeg-codec-ironcad = { path = "source/crates/cadmpeg-codec-ironcad", optional = true }
-cadmpeg-codec-jt = { path = "source/crates/cadmpeg-codec-jt", optional = true }
-cadmpeg-codec-nx = { path = "source/crates/cadmpeg-codec-nx", optional = true }
-cadmpeg-codec-onshape = { path = "source/crates/cadmpeg-codec-onshape", optional = true }
-cadmpeg-codec-prc = { path = "source/crates/cadmpeg-codec-prc", optional = true }
-cadmpeg-codec-pvz = { path = "source/crates/cadmpeg-codec-pvz", optional = true }
 cadmpeg-codec-rhino = { path = "source/crates/cadmpeg-codec-rhino", optional = true }
-cadmpeg-codec-rvt = { path = "source/crates/cadmpeg-codec-rvt", optional = true }
-cadmpeg-codec-sat = { path = "source/crates/cadmpeg-codec-sat", optional = true }
-cadmpeg-codec-shapr3d = { path = "source/crates/cadmpeg-codec-shapr3d", optional = true }
-cadmpeg-codec-skp = { path = "source/crates/cadmpeg-codec-skp", optional = true }
 cadmpeg-codec-sldprt = { path = "source/crates/cadmpeg-codec-sldprt", optional = true }
 cadmpeg-codec-solidcraft = { path = "source/crates/cadmpeg-codec-solidcraft", optional = true }
-cadmpeg-codec-solidedge = { path = "source/crates/cadmpeg-codec-solidedge", optional = true }
 cadmpeg-codec-step = { path = "source/crates/cadmpeg-codec-step", optional = true }
 cadmpeg-codec-usd = { path = "source/crates/cadmpeg-codec-usd", optional = true }
-cadmpeg-codec-vwx = { path = "source/crates/cadmpeg-codec-vwx", optional = true }
 cadmpeg-codec-xt = { path = "source/crates/cadmpeg-codec-xt", optional = true }
-cadmpeg-codec-zw3d = { path = "source/crates/cadmpeg-codec-zw3d", optional = true }
 cadmpeg-core = { path = "source/crates/cadmpeg-core" }
 # (Without the JSON reader of its every record, which is half of a module.)
 cadmpeg-ir = { path = "source/crates/cadmpeg-ir", features = ["whole-records"] }
@@ -57,38 +38,15 @@ serde_json = "1"
 # One for each format, by cadmpeg's names. All of them together come to 150 MB, so
 # scripts/build-cadmpeg.mjs makes several modules, each with some.
 [features]
-# What a module does with its formats.
-reads = []
-writes = []
 fcstd = ["dep:cadmpeg-codec-freecad"]
 f3d = ["dep:cadmpeg-codec-f3d"]
-inventor = ["dep:cadmpeg-codec-inventor"]
-solidedge = ["dep:cadmpeg-codec-solidedge"]
-ironcad = ["dep:cadmpeg-codec-ironcad"]
 sldprt = ["dep:cadmpeg-codec-sldprt"]
-catia = ["dep:cadmpeg-codec-catia"]
-creo = ["dep:cadmpeg-codec-creo"]
-nx = ["dep:cadmpeg-codec-nx"]
 rhino = ["dep:cadmpeg-codec-rhino"]
 step = ["dep:cadmpeg-codec-step"]
 iges = ["dep:cadmpeg-codec-iges"]
-sat = ["dep:cadmpeg-codec-sat"]
-pvz = ["dep:cadmpeg-codec-pvz"]
-edrawings = ["dep:cadmpeg-codec-edrawings"]
-alibre = ["dep:cadmpeg-codec-alibre"]
 usd = ["dep:cadmpeg-codec-usd"]
-onshape = ["dep:cadmpeg-codec-onshape", "step"]
 solidcraft = ["dep:cadmpeg-codec-solidcraft", "step"]
-shapr3d = ["dep:cadmpeg-codec-shapr3d"]
-vwx = ["dep:cadmpeg-codec-vwx"]
-skp = ["dep:cadmpeg-codec-skp"]
-prc = ["dep:cadmpeg-codec-prc"]
-rvt = ["dep:cadmpeg-codec-rvt"]
-dwg = ["dep:cadmpeg-codec-dwg"]
-zw3d = ["dep:cadmpeg-codec-zw3d"]
 xt = ["dep:cadmpeg-codec-xt"]
-3dxml = ["dep:cadmpeg-codec-3dxml"]
-jt = ["dep:cadmpeg-codec-jt"]
 
 [profile.release]
 opt-level = "z"

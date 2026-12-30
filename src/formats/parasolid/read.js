@@ -13,6 +13,8 @@ const MOST = 100_000;
 const DEEPEST = 100;
 // No body is quite clear, or there would be nothing to see.
 const FAINTEST = 0.1;
+// How long meshing goes on before others help with it, in milliseconds.
+const SOON = 250;
 
 export async function readParasolid(buffer, { name = '', progress = () => {}, signal, remember = (bytes, what, make) => make() } = {}) {
     const bytes = new Uint8Array(buffer);
@@ -54,14 +56,37 @@ async function meshAll(shapes, { name, progress, signal }) {
     let done = 0;
     let told = 0;
     const meshes = [];
-    for (let k = 0; k < contents.bodies.length; k++) {
-        signal?.throwIfAborted();
-        if (!k || Date.now() - told > 50) {
-            progress({ stage: 'meshing', name: name || '', done: k, total: contents.bodies.length, share: done / total });
-            told = Date.now();
+    // Those that take longest first, so that none is left for the end.
+    const left = contents.bodies.map((_, k) => k).sort((a, b) => contents.bodies[a].faces - contents.bodies[b].faces);
+    const work = async (body) => {
+        while (left.length) {
+            signal?.throwIfAborted();
+            if (Date.now() - told > 50) {
+                progress({ stage: 'meshing', name: name || '', done: contents.bodies.length - left.length, total: contents.bodies.length, share: done / total });
+                told = Date.now();
+            }
+            const k = left.pop();
+            try {
+                meshes[k] = await body(k);
+            } catch (error) {
+                left.push(k);
+                throw error;
+            }
+            done += contents.bodies[k].faces + 1;
         }
-        meshes.push(await shapes.body(k));
-        done += contents.bodies[k].faces + 1;
+    };
+    // For a small file, starting others would take longer than it does. (What
+    // one leaves that stops is done here.)
+    const helped = [];
+    const help = setTimeout(() => {
+        helped.push(shapes.others((body) => helped.push(work(body).catch(() => {})), () => left.length > 1).catch(() => {}));
+    }, SOON);
+    try {
+        await work(shapes.body);
+        while (helped.length) await helped.pop();
+        await work(shapes.body);
+    } finally {
+        clearTimeout(help);
     }
     return Object.assign(meshes, { root: contents, missing: [] });
 }

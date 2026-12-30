@@ -1,0 +1,80 @@
+diff --git a/crates/cadmpeg-codec-creo/src/decode/surfaces/brep.rs b/crates/cadmpeg-codec-creo/src/decode/surfaces/brep.rs
+index eca5d8eef9..baf9c92103 100644
+--- a/crates/cadmpeg-codec-creo/src/decode/surfaces/brep.rs
++++ b/crates/cadmpeg-codec-creo/src/decode/surfaces/brep.rs
+@@ -1766,6 +1766,49 @@ impl FaceBoundary<'_> {
+         self.incidence.get(&half_edge)?.ends(self.vertices)
+     }
+ 
++    /// The loops with the one that reaches widest first, for a viewer: that is
++    /// the outer one of any face but a rare few, and what proves it for all is
++    /// not there to be read.
++    fn widest_first<'l>(
++        &self,
++        loops: &[&'l crate::topology::Loop],
++    ) -> Option<Vec<&'l crate::topology::Loop>> {
++        let width = |lp: &crate::topology::Loop| {
++            let mut bounds = [[f64::INFINITY; 3], [f64::NEG_INFINITY; 3]];
++            let mut take = |point: [f64; 3], reach: f64| {
++                for axis in 0..3 {
++                    bounds[0][axis] = bounds[0][axis].min(point[axis] - reach);
++                    bounds[1][axis] = bounds[1][axis].max(point[axis] + reach);
++                }
++            };
++            for half_edge in lp.half_edges() {
++                let [start, end] = self.ends(*half_edge)?;
++                take(start, 0.0);
++                take(end, 0.0);
++                if start != end && lp.half_edges().len() > 2 {
++                    continue;
++                }
++                // (The ends of a circle say nothing of how wide it is.)
++                let circle = self
++                    .curves
++                    .model_curve(half_edge.curve_id)
++                    .and_then(|curve| self.curves.source_carriers.curve_geometry(curve).solved());
++                if let Some(SolvedCurveGeometry::Circle(circle)) = circle {
++                    let center = circle.center().get();
++                    take([center.x, center.y, center.z], circle.radius().get());
++                }
++            }
++            let across: f64 = (0..3).map(|axis| (bounds[1][axis] - bounds[0][axis]).powi(2)).sum();
++            across.is_finite().then_some(across)
++        };
++        let mut widths = Vec::new();
++        for lp in loops {
++            widths.push((width(lp)?, *lp));
++        }
++        widths.sort_by(|first, second| second.0.total_cmp(&first.0));
++        Some(widths.into_iter().map(|(_, lp)| lp).collect())
++    }
++
+     fn projected_ring(&self, lp: &crate::topology::Loop) -> Option<ProjectedRing> {
+         let SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(plane)) = self.surface else {
+             return None;
+@@ -4367,8 +4410,12 @@ pub(in super::super) fn transfer_native_brep(
+                 source_carriers,
+             },
+         };
++        // (A viewer takes one whose ends are known at its word.)
+         let mut two_edge_loops_are_proven = true;
+-        for lp in loops.iter().filter(|lp| lp.half_edges().len() == 2) {
++        for lp in loops.iter().filter(|lp| {
++            !(cadmpeg_ir::WHOLE_RECORDS && lp.half_edges().iter().all(|half_edge| boundary.ends(*half_edge).is_some()))
++                && lp.half_edges().len() == 2
++        }) {
+             if native_parameter_loop_polygon(ctx, lp, &boundary)?.is_none() {
+                 two_edge_loops_are_proven = false;
+                 break;
+@@ -4431,6 +4478,11 @@ pub(in super::super) fn transfer_native_brep(
+         if let Some(regions) = regions {
+             eligible_faces.insert(face_id, regions.iter().flatten().copied().collect());
+             face_regions.insert(face_id, regions);
++        } else if let Some(ordered) = cadmpeg_ir::WHOLE_RECORDS
++            .then(|| boundary.widest_first(loops))
++            .flatten()
++        {
++            eligible_faces.insert(face_id, ordered);
+         } else {
+             diagnostics.reject_face(FaceAdmissionRejection::LoopOrdering, face_id);
+         }

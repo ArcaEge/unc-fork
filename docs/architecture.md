@@ -16,7 +16,8 @@ crates/
   fusion/       Fusion's exact shapes and their history
   parasolid/    Parasolid files, and SolidWorks' exact shapes and their history
   wasm/         the functions JavaScript calls; everything above in one module
-cadmpeg/        cadmpeg's readers and writers as modules of their own
+cadmpeg/        cadmpeg's writers as modules of their own
+cadmpeg-readers/  cadmpeg's readers, made of a newer cadmpeg
 types/          the public API's types, written by hand
 ```
 
@@ -46,18 +47,28 @@ The module takes `sin`, `cos` and the rest from JavaScript, and the code keeps i
 
 ## cadmpeg
 
-[cadmpeg](https://github.com/cadmpeg/cadmpeg) reads and writes many CAD programs' files through one description of a design, CADIR. `cadmpeg/` makes WebAssembly modules of it. All of it at once would be 150 MB, so each has only what one format, or a few small ones, need to be read or written (`src/kernels/cadmpeg-modules.js`), and is only fetched for a file or an export that asks for it. It works in a worker, which ends when it is done, as WebAssembly never gives memory back (`src/kernels/cadmpeg-room.js`).
+[cadmpeg](https://github.com/cadmpeg/cadmpeg) reads and writes many CAD programs' files through one description of a design, CADIR. `cadmpeg/` makes WebAssembly modules of what writes files, and `cadmpeg-readers/` of what reads them. They are apart because each export was checked in other programs with the cadmpeg it is made of, while a newer one reads far more. All of it at once would be 150 MB, so each has only what one format, or a few small ones, need to be read or written (`src/kernels/cadmpeg-modules.js`), and is only fetched for a file or an export that asks for it. It works in a worker, which ends when it is done, as WebAssembly never gives memory back (`src/kernels/cadmpeg-room.js`).
 
 - Writing: `export/solids.js` turns a body into a flat list of numbers, `cadmpeg/src/solid.rs` makes a CADIR document of those, and one of cadmpeg's writers makes the file. Change the two together. Most formats are stricter than STEP: `plain.js` gives them a shape for each solid, with fewer kinds of surface, and `seams.js`, `cadmpeg/src/images.rs` and `seam.rs` give FreeCAD and Rhino what they want where a surface meets itself. A body that a writer refuses, or leaves a face out of, is written again with flat faces, so that none is ever missing (`export/cadmpeg.js`).
-- Reading: `cadmpeg/src/read.rs` says what a file holds and meshes a body at a time, and `src/formats/cadmpeg/` makes a design of that. A body's exact shape comes as the numbers that `export/kernel-shape.js` takes (`shape.rs`), so it is placed and exported like any other's. cadmpeg is also tried on a SolidWorks or Fusion file that unc's own reader can't draw (`core/instead.js`).
+- Reading: `cadmpeg-readers/src/read.rs` says what a file holds and meshes a few faces at a time, and `src/formats/cadmpeg/` makes a design of that. A face that can't be meshed is taken from the mesh that the file has of itself, where that says which of its triangles are the face's: those are far coarser, so no other face is. A face needs all of its edges, so one whose curve can't be read gets a line along where its two faces meet (`mend.rs`), for drawing only. CATIA hardly ever says the curve, and an exact one for each edge takes several times as long as all else, so there a file is first read with such lines and only read again, with exact curves, for an export. A big CATIA part also shows within a second or two by the mesh that it has of itself (`glance`), until the exact shape is there. What a reader or the mesher still leaves out is counted, and the page says so beside the file. Where the meshing takes long, up to three more workers help, leaving a core for the page. They don't read the file: each gets a copy of the first one's memory, which is all that a module knows between two calls. A body's exact shape comes as the numbers that `export/kernel-shape.js` takes (`shape.rs`), so it is placed and exported like any other's. cadmpeg is also tried on a SolidWorks or Fusion file that unc's own reader can't draw (`core/instead.js`).
 
-`scripts/build-cadmpeg.mjs` says which commit of cadmpeg is built, and `cadmpeg/patches/` has what is changed in it:
+`scripts/build-cadmpeg.mjs` says which commits of cadmpeg are built, and `patches/` in each folder has what is changed in it. In both:
+
+
+- `no-json.patch`: the JSON reader for every kind of record, half of a module's size, is left out, and no checksum is made of what is read
+
+In `cadmpeg/`:
 
 - `clock.patch`: the page says what time it is, as WebAssembly has no clock
-- `no-json.patch`: the JSON reader for every kind of record, half of a module's size, is left out
 - `step-shapes.patch`: a ball whose edge is only its seam keeps its surface, and a body's colour is put on the body rather than on each of its faces
 - `freecad-curves.patch`: FreeCAD's files have the curves on surfaces that it needs to draw them, and the empty lines it skips
-- `rhino-joined.patch`: an edge made of several curves, in a Rhino file, lies on one
+
+In `cadmpeg-readers/`:
+
+- `rhino-joined.patch`: an edge made of several curves, in a Rhino file, lies on one. Objects that are hidden are only read where nothing else is there to show, and a copy that is larger than its original may be off by as much more, where it was thrown away
+- `long-strips.patch`: how faces are meshed. A long thin face, such as a thread's or a spring's, is cut across from one side to the other: cut into ears it took tens of seconds and came out folded. A circle has as many sides as the angle asks for, at any size. A spline that turns sharply in one place doesn't make the whole face that fine, and one that is folded has a line of the mesh along each fold. A face that is only a line isn't counted as missing, and one whose outline runs backwards on a surface with ends, as a tube has, is what is inside of the outline and not all the rest. An edge that is a line of points is taken as it is, and may be a little off its faces
+- `catia-many-bodies.patch`: what the bodies of a CATIA file share isn't read again for each, and in a file of many thousands of faces no edge is compared with every surface or every other edge. While a file is only read to be drawn, `mend.rs` gives its edges their lines, and what only matters to an exact shape is left out; `shown` gives just the file's own mesh
+- `creo-loops.patch`: which of a Creo face's loops goes round it isn't always certain, and such faces were left out. The one that reaches widest is taken
 
 ## Workers
 

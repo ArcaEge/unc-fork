@@ -19,10 +19,21 @@ export function readHeader(bytes) {
     const from = end < 0 ? Math.max(0, head.search(/\S/)) : head.indexOf('\n', end) + 1;
     const about = new Map(end < 0 ? [] : [...head.slice(0, end).replace(/\r?\n/g, '').matchAll(/([A-Z_]+)=([^;]*);/g)].map(([, key, value]) => [key, value.trim()]));
     let transmit = bytes.subarray(from);
-    if (transmit[0] === 0x54) transmit = transmit.filter((byte) => byte !== 10 && byte !== 13);
+    if (transmit[0] === 0x54) transmit = oneLine(transmit);
     const { version, layout, embedded } = schemaOf(transmit);
     if (layout < OLDEST) throw new Error('it was saved by a version of Parasolid older than 7, which this preview can\'t read. Saving it again from a newer program would help');
     return { transmit, version, schema: embedded ? null : layout, about };
+}
+
+// (A loop, as `filter` takes many times as long over a big file.)
+function oneLine(bytes) {
+    const out = new Uint8Array(bytes.length);
+    let n = 0;
+    for (let k = 0; k < bytes.length; k++) {
+        const byte = bytes[k];
+        if (byte !== 10 && byte !== 13) out[n++] = byte;
+    }
+    return out.slice(0, n);
 }
 
 // The schema a transmit names, such as SCH_3701212_37102_13006: the version

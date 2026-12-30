@@ -4,7 +4,7 @@ You need Node 20 or later and Rust through [rustup](https://rustup.rs), which pi
 
 ```sh
 npm install
-npm run build     # crates/ and cadmpeg/ -> src/kernels/unc.wasm and cadmpeg/*.wasm.gz
+npm run build     # crates/, cadmpeg/ and cadmpeg-readers/ -> src/kernels/unc.wasm and cadmpeg/*.wasm.gz
 npm test          # the layout checks, then the tests
 cargo test        # the Rust's own tests
 npm pack          # arcaege-unc-<version>.tgz
@@ -12,7 +12,7 @@ npm pack          # arcaege-unc-<version>.tgz
 
 The modules aren't in git, so build them once after cloning and again after changing any Rust.
 
-cadmpeg takes long the first time: one to two hours on four cores, and up to 12 GB of memory. It is only built again when something in `cadmpeg/` or the list of modules changes. `node scripts/build-cadmpeg.mjs write-step` builds only the modules it names. What Cargo leaves in `cadmpeg/target` has the names of its functions, to see what makes a module large. To move to a newer cadmpeg, change `COMMIT` in `scripts/build-cadmpeg.mjs`, delete `cadmpeg/Cargo.lock`, build, and commit the new lock file. GitHub keeps the built modules until any of that changes, so only a release after such a change is slow.
+cadmpeg takes long the first time: two hours or more on four cores, and up to 12 GB of memory. What writes files (`cadmpeg/`) and what reads them (`cadmpeg-readers/`) are each only built again when something in that folder or their modules in the list change. `node scripts/build-cadmpeg.mjs write-step` builds only the modules it names. What Cargo leaves in a folder's `target` has the names of its functions, to see what makes a module large. To move either to a newer cadmpeg, change its commit in `scripts/build-cadmpeg.mjs`, delete the folder's `Cargo.lock`, build, and commit the new lock file. GitHub keeps the built modules until any of that changes, so only a release after such a change is slow.
 
 ## Checking against real files
 
@@ -29,7 +29,7 @@ The package is [`@arcaege/unc`](https://www.npmjs.com/package/@arcaege/unc) on n
 
 1. Set the new version in `package.json`, `src/version.js` and `Cargo.toml` (under `[workspace.package]`), then run `npm install` and `npm run build` so the lock files follow. `npm run check` fails if they disagree.
 2. Commit that to `main`.
-3. If `cadmpeg/` changed, wait for that commit's build to end, so that the tag finds the modules it kept.
+3. If `cadmpeg/` or `cadmpeg-readers/` changed, wait for that commit's build to end, so that the tag finds the modules it kept.
 4. Push a tag, `v` and the version: `git tag v0.2.0 && git push origin v0.2.0`.
 
 The Build workflow then builds and publishes that version. It doesn't run the tests, so run `npm test` and `cargo test` before you push. A tag whose version is already on npm publishes nothing, and a tag that doesn't match `package.json` fails.

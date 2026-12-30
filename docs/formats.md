@@ -78,10 +78,11 @@ Not read: files from versions of Parasolid older than 7, and faces that are mesh
 | Program | Files | |
 | --- | --- | --- |
 | Inventor | `.ipt` `.iam` | |
-| CATIA | `.CATPart` | |
-| NX, Creo | `.prt` | told apart by how the file starts; Creo adds a number, as in `.prt.5` |
+| CATIA | `.CATPart` `.CATProduct` | an assembly only has its parts' numbers, so each is looked for under that name |
+| NX, Creo | `.prt` | told apart by how the file starts; Creo adds a number, as in `.prt.5`. Not read: parts of Pro/ENGINEER 16 or older, and some of 2000 and 2001 |
 | Solid Edge | `.par` `.psm` `.asm` `.dft` | |
 | Rhino | `.3dm` | surfaces, solids and meshes |
+| SketchUp | `.skp` | meshes, as SketchUp has no others |
 | Alibre Design | `.AD_PRT` `.AD_ASM` | |
 | IronCAD | `.ics` | |
 | Shapr3D | `.shapr` | |
@@ -94,7 +95,7 @@ Not read: files from versions of Parasolid older than 7, and faces that are mesh
 
 How much of a file cadmpeg knows differs with the program and its version. Faces it can't draw are left out and counted in `details`.
 
-Of others it can so far only tell what they are, and for some find the picture saved in them: JT, 3DXML, SketchUp, PRC, Revit, DWG, ZW3D and Vectorworks. Such a file opens as a design with no bodies, with `picture` and a `note` that says so, or fails with that note where it has no picture.
+Of others it can so far only tell what they are, and for some find the picture saved in them: JT, PRC, Revit, DWG, ZW3D and Vectorworks. Such a file opens as a design with no bodies, with `picture` and a `note` that says so, or fails with that note where it has no picture.
 
 ## STL: `.stl`
 
@@ -107,6 +108,12 @@ Meshes with their colours, plates, and what the slicer saved about the print. A 
 ## OBJ, PLY, glTF: `.obj` `.ply` `.glb`
 
 Meshes with colours. An OBJ takes its colours from the `.mtl` beside it. A `.glb` goes through three.js's own loader, so it needs `three`.
+
+## 3DXML: `.3dxml`
+
+What CATIA and 3DEXPERIENCE give a design to others in (`src/formats/3dxml/`): the assembly tree, and for each part the triangles of each face at their finest, with colours. One that isn't a zip has its parts in files beside it.
+
+Not read: shapes saved in CATIA's own form (`UVR` in the file), which is what 3DEXPERIENCE writes unless told to export them as tessellated.
 
 ## DXF, G-code: `.dxf` `.gcode`
 

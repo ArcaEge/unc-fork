@@ -215,7 +215,7 @@ export function stepWriter() {
 // that schema's; without one the nodes say themselves how they differ from the
 // base schema. `places`, if given, are where an assembly has the box: a turn
 // (nine numbers, row by row), a move and what it is `called` there.
-export function parasolidBox(size, { form = 'text', schema, version = null, colour = null, name = null, places = null, user = 0 } = {}) {
+export function parasolidBox(size, { form = 'text', schema, version = null, colour = null, name = null, places = null, user = 0, ball = null } = {}) {
     const types = new Map(schema.split('\n').map((line) => {
         const [number, type, ...fields] = line.split(' ');
         return [type.replace('*', ''), { number: Number(number), variable: type.endsWith('*'), fields: fields.filter(Boolean).map((field) => /^(\w+):(\w)(?:\[(\d*)\])?$/.exec(field).slice(1)) }];
@@ -234,7 +234,22 @@ export function parasolidBox(size, { form = 'text', schema, version = null, colo
     const sides = [[0, 3, 2, 1], [4, 5, 6, 7], [0, 1, 5, 4], [1, 2, 6, 5], [2, 3, 7, 6], [3, 0, 4, 7]];
     const minus = (a, b) => a.map((v, k) => v - b[k]);
     const unit = (a) => a.map((v) => v / Math.hypot(...a));
-    const faces = sides.map((ring) => {
+    // Half a circle turned about its axis, with a loop of one vertex at each pole.
+    const ballFace = (r) => {
+        const profile = node('CIRCLE', { sense: '+', centre: [0, 0, 0], normal: [0, -1, 0], x_axis: [0, 0, -1], radius: r });
+        const [start, end] = [[0, 0, -r], [0, 0, r]];
+        const surface = node('SPUN_SURF', { sense: '+', profile, base: start, axis: [0, 0, 1], start, end, start_param: 0, end_param: Math.PI, x_axis: [1, 0, 0] });
+        const face = node('FACE', { shell, surface, sense: '+' });
+        const loops = [start, end].map((pvec) => {
+            const loop = node('LOOP', { face });
+            nodes[loop - 1].fields.halfedge = node('HALFEDGE', { loop, vertex: node('VERTEX', { point: node('POINT', { pvec }) }), sense: '+' });
+            return loop;
+        });
+        nodes[loops[0] - 1].fields.next = loops[1];
+        nodes[face - 1].fields.loop = loops[0];
+        return face;
+    };
+    const faces = ball ? [ballFace(ball)] : sides.map((ring) => {
         const [a, b] = [minus(c[ring[1]], c[ring[0]]), minus(c[ring[3]], c[ring[0]])];
         const normal = unit([a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]);
         const surface = node('PLANE', { sense: '+', pvec: c[ring[0]], normal, x_axis: unit(a) });

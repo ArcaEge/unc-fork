@@ -9,7 +9,7 @@ use cadmpeg_ir::geometry::{Curve, CurveGeometry, ProceduralSurface, SolvedCurveG
 use cadmpeg_ir::ids::{BodyId, CurveId, EdgeId, ProceduralSurfaceId, SurfaceId, VertexId};
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::topology::{Coedge, Edge, Face, Loop, LoopBoundary, Region, Sense};
-use cadmpeg_ir::units::OrthonormalFrame3;
+use cadmpeg_ir::scalar::OrthonormalFrame3;
 use cadmpeg_ir::CadIr;
 
 /// Millimetres to centimetres.

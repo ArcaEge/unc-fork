@@ -67,7 +67,7 @@ await unc.open(await readFile('bracket.step'), { name: 'bracket.step' });
 
 ### Bodies ahead of the rest
 
-A big STEP file can take a minute. `onBodies(bodies, { upAxis })` is given some of its bodies each time a few are ready, where they belong, so a page can draw them meanwhile. The design that follows has these same bodies, among the rest. `upAxis` is a guess from what there is so far. Other files, and small or remembered ones, come all at once without it.
+A big STEP or CATIA file can take a minute. `onBodies(bodies, { upAxis })` is given some of its bodies each time a few are ready, where they belong, so a page can draw them meanwhile. The design that follows has these same bodies, among the rest. Of a big CATIA part, it is given the rougher mesh that the file has of itself, once, and the design has the exact shape in its place. `upAxis` is a guess from what there is so far. Other files, and small or remembered ones, come all at once without it.
 
 ### Errors
 

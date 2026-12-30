@@ -26,7 +26,7 @@ export const MODULES = {
     'read-shapr3d': { formats: ['shapr3d'], url: () => new URL('./cadmpeg/read-shapr3d.wasm.gz', import.meta.url) },
     'read-solidcraft': { formats: ['solidcraft'], url: () => new URL('./cadmpeg/read-solidcraft.wasm.gz', import.meta.url) },
     'read-exchange': { formats: ['step', 'onshape', 'jt', 'pvz', 'edrawings'], url: () => new URL('./cadmpeg/read-exchange.wasm.gz', import.meta.url) },
-    'read-others': { formats: ['3dxml', 'skp', 'prc', 'rvt', 'dwg', 'zw3d', 'vwx'], url: () => new URL('./cadmpeg/read-others.wasm.gz', import.meta.url) },
+    'read-others': { formats: ['skp', 'prc', 'rvt', 'dwg', 'zw3d', 'vwx'], url: () => new URL('./cadmpeg/read-others.wasm.gz', import.meta.url) },
 };
 
 // The module that writes or reads a format (`what` is either word), of which the

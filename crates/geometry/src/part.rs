@@ -117,6 +117,9 @@ pub enum SurfaceDesc {
     Sphere { origin: Option<V3>, radius: f64 },
     Torus { origin: Option<V3>, axis: Option<V3>, major_radius: f64, minor_radius: f64 },
     Sweep { profile: Option<CurveSpline>, direction: Option<V3> },
+    /// All the way round an axis, with no edges: the profile as heights along it
+    /// and distances from it.
+    Spun { origin: Option<V3>, axis: Option<V3>, profile: Vec<[f64; 2]> },
     Other,
 }
 
@@ -614,6 +617,7 @@ fn surface_of(description: Option<&SurfaceDesc>, loops: &[Vec<V3>], box_: Option
             (Some(o), Some(a)) => Some(faces::torus_surface(Some(o), Some(*a), Some(across(unit3(*a))), major_radius * CM, minor_radius * CM, faces::lemon_pole(*major_radius, *minor_radius))?),
             _ => None,
         },
+        SurfaceDesc::Spun { .. } => None,
         SurfaceDesc::Sweep { profile, direction } => {
             let (Some(profile), Some(direction)) = (profile, direction) else { return Ok(None) };
             let Some(spline) = spline_curve(profile) else { return Ok(None) };
@@ -674,8 +678,59 @@ fn closed_surface(description: &SurfaceDesc) -> Option<mesh::Piece> {
             };
             Some(grid(columns, rows, &point, &normal))
         }
+        SurfaceDesc::Spun { origin, axis, profile } => {
+            let centre = cm(*origin)?;
+            let n = unit3((*axis)?);
+            let a = across(n);
+            let b = cross3(n, a);
+            let line = turning(profile);
+            let last = line.len().checked_sub(1).filter(|&last| last > 0)?;
+            // It goes round what it holds one way or the other.
+            let holds: f64 = line.windows(2).map(|w| (w[0][1] + w[1][1]).powi(2) * (w[1][0] - w[0][0])).sum();
+            let round = if holds < 0.0 { -1.0 } else { 1.0 };
+            let ring = |i: f64, columns: f64| unsafe { let u = (2.0 * PI * (i % columns)) / columns; add3(scale3(a, cos(u)), scale3(b, sin(u))) };
+            let columns = ((2.0 * PI) / angle_step(line.iter().fold(0.0, |most, p| jmax(most, p[1])) * CM)).ceil();
+            let point = |i: f64, k: f64| {
+                let [height, distance] = line[k as usize];
+                add3(centre, add3(scale3(n, height * CM), scale3(ring(i, columns), distance * CM)))
+            };
+            let closed = (0..2).all(|k| (line[0][k] - line[last][k]).abs() < 1e-7);
+            let normal = |i: f64, k: f64| {
+                let k = k as usize;
+                let before = if k > 0 { k - 1 } else if closed { last - 1 } else { 0 };
+                let after = if k < last { k + 1 } else if closed { 1 } else { last };
+                let (dh, dr) = if closed && (k == 0 || k == last) {
+                    (line[1][0] - line[0][0] + line[last][0] - line[last - 1][0], line[1][1] - line[0][1] + line[last][1] - line[last - 1][1])
+                } else {
+                    (line[after][0] - line[before][0], line[after][1] - line[before][1])
+                };
+                // (On the axis, it looks along it.)
+                let radial = if line[k][1] < 1e-9 { 0.0 } else { dh * round };
+                unit3(add3(scale3(n, -dr * round), scale3(ring(i, columns), radial)))
+            };
+            Some(grid(columns, last as f64, &point, &normal))
+        }
         _ => None,
     }
+}
+
+/// A line that is points close together, with only those of them it takes to
+/// turn no more at once than a circle does.
+fn turning(line: &[[f64; 2]]) -> Vec<[f64; 2]> {
+    let mut out: Vec<[f64; 2]> = Vec::new();
+    let mut turned = 0.0;
+    for (k, &p) in line.iter().enumerate() {
+        if k > 0 && k + 1 < line.len() {
+            let (a, b) = ([p[0] - line[k - 1][0], p[1] - line[k - 1][1]], [line[k + 1][0] - p[0], line[k + 1][1] - p[1]]);
+            turned += (a[0] * b[1] - a[1] * b[0]).atan2(a[0] * b[0] + a[1] * b[1]).abs();
+            if turned < PI / 24.0 - 1e-6 {
+                continue;
+            }
+        }
+        turned = 0.0;
+        out.push(p);
+    }
+    out
 }
 
 /// grid: two triangles for each cell of a grid of points, facing along

@@ -6,7 +6,7 @@ unc reads CAD files and hands back meshes, assemblies, timelines and measurement
 
 ```sh
 npm install
-npm run build                      # Rust -> src/kernels/**/*.wasm (not in git: build it first; cadmpeg takes an hour or two once)
+npm run build                      # Rust -> src/kernels/**/*.wasm (not in git: build it first; cadmpeg takes two hours or more once)
 npm test                           # layout checks, then node --test
 npm run check                      # the layout checks alone
 cargo test                         # the Rust's own tests
@@ -25,7 +25,8 @@ Commits have Arca as author and committer (`git log --author=Arca -1` shows the 
 - `src/formats/<name>/`: one kind of file each; `index.js` is the plugin
 - `src/core/`, `src/kernels/`, `src/assembly/`, `src/measure/`, `src/occt/`: shared
 - `crates/`: the Rust; `crates/wasm` is what JavaScript calls
-- `cadmpeg/`: cadmpeg as modules of its own, for most exports and for other CAD programs' files
+- `cadmpeg/`: cadmpeg as modules of its own, for most exports
+- `cadmpeg-readers/`: the same of a newer cadmpeg, for other CAD programs' files
 - `types/`: the public types, written by hand
 - `docs/architecture.md` explains how these fit together
 
