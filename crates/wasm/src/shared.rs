@@ -2,7 +2,7 @@
 
 use crate::buffers::*;
 use unc_geometry::surfaces::{read_v3, Reader};
-use unc_geometry::{bodies, measure, part, V3};
+use unc_geometry::{bodies, clearance, measure, part, V3};
 
 // ---------- measuring ----------
 
@@ -11,6 +11,14 @@ use unc_geometry::{bodies, measure, part, V3};
 #[no_mangle]
 pub extern "C" fn closest_between() {
     unsafe { measure::closest_between(&SCRATCH, &mut OUT) }
+}
+
+/// The room between two parts in the scratch buffer (see clearance.rs for the
+/// layouts). The numbers go to `result`, and the triangles near the other
+/// part, with the gap at each corner, to `floats`.
+#[no_mangle]
+pub extern "C" fn clearance() {
+    unsafe { clearance::clearance(&SCRATCH, &mut RESULT, &mut FLOATS) }
 }
 
 // ---------- meshing a part (part.rs) ----------

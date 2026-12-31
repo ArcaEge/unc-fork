@@ -278,10 +278,36 @@ export interface Between {
     angle: number | null;
     centreToCentre: number | null;
 }
+/** One body of a part, as it is drawn: `matrix` (4x4, by columns) puts it where it is. */
+export interface PlacedBody { triangles: Float32Array; matrix?: ArrayLike<number> | null; faceStarts?: ArrayLike<number>; faceSurfaces?: ({ kind: string; point?: Vector; axis?: Vector; normal?: Vector; radius?: number; angle?: number; major?: number; minor?: number } | null)[] | null }
+/** A gap, less than 0 where the parts overlap, and its place on the first part and on the second. */
+export interface Gap { gap: number; pair: [Vector, Vector] }
+export interface Side {
+    kind: 'flat' | 'round' | 'curved';
+    /** The way out of the inner part, for a flat side. */
+    direction: Vector | null;
+    smallest: Gap;
+    largest: Gap;
+    /** Of the peg and of the hole, where a round side is two cylinders or balls. */
+    diameters?: [number, number] | null;
+}
+export interface Clearance {
+    /** The smallest there is; null with nothing to measure. */
+    gap: number | null;
+    pair: [Vector, Vector] | null;
+    /** Which part the sides are seen from: the second (1) where it is in the first, else the first (0). */
+    inner: 0 | 1;
+    /** The tightest first. */
+    sides: Side[];
+    /** For each part, the triangles of it that are near the other, and the gap at each of their corners. */
+    close: [{ points: Float32Array; gaps: Float32Array }, { points: Float32Array; gaps: Float32Array }];
+}
 export namespace measure {
     function describeCurve(segments: Segment[]): Curve;
     function describeFace(triangles: [Vector, Vector, Vector][]): Face | null;
     function between(one: Pick, two: Pick): Between;
+    /** The gaps between two parts on every side they face each other; `within` is how near counts as `close`. */
+    function clearance(one: PlacedBody[], two: PlacedBody[], options?: { within?: number }): Clearance;
     function planeThrough(values: ArrayLike<number>): { point: Vector; normal: Vector } | null;
     function massOf(triangles: Float32Array): Mass;
     function surfaceArea(triangles: Float32Array): number;

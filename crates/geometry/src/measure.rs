@@ -10,29 +10,29 @@
 
 use crate::{jmax, jmin};
 
-type V3 = [f64; 3];
+pub(crate) type V3 = [f64; 3];
 
 #[inline]
-fn sub(a: V3, b: V3) -> V3 {
+pub(crate) fn sub(a: V3, b: V3) -> V3 {
     [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
 }
 #[inline]
-fn dot(a: V3, b: V3) -> f64 {
+pub(crate) fn dot(a: V3, b: V3) -> f64 {
     a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
 }
 #[inline]
-fn along(a: V3, d: V3, s: f64) -> V3 {
+pub(crate) fn along(a: V3, d: V3, s: f64) -> V3 {
     [a[0] + d[0] * s, a[1] + d[1] * s, a[2] + d[2] * s]
 }
 #[inline]
-fn distance(a: V3, b: V3) -> f64 {
+pub(crate) fn distance(a: V3, b: V3) -> f64 {
     let d = sub(a, b);
     (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt()
 }
 
 /// The point of triangle a, b, c nearest p (three.js's
 /// Triangle.closestPointToPoint, after Ericson 5.1.5).
-fn closest_on_triangle(p: V3, a: V3, b: V3, c: V3) -> V3 {
+pub(crate) fn closest_on_triangle(p: V3, a: V3, b: V3, c: V3) -> V3 {
     let ab = sub(b, a);
     let ac = sub(c, a);
     let ap = sub(p, a);
@@ -76,7 +76,7 @@ fn closest_on_triangle(p: V3, a: V3, b: V3, c: V3) -> V3 {
 }
 
 /// The closest points of two segments (Ericson 5.1.9). A point is a segment from itself to itself.
-fn closest_on_segments(p1: V3, q1: V3, p2: V3, q2: V3) -> (V3, V3) {
+pub(crate) fn closest_on_segments(p1: V3, q1: V3, p2: V3, q2: V3) -> (V3, V3) {
     let d1 = sub(q1, p1);
     let d2 = sub(q2, p2);
     let r = sub(p1, p2);
@@ -113,25 +113,25 @@ fn closest_on_segments(p1: V3, q1: V3, p2: V3, q2: V3) -> (V3, V3) {
 
 // ---------- bounding-box trees ----------
 
-struct Node {
-    lo: V3,
-    hi: V3,
+pub(crate) struct Node {
+    pub lo: V3,
+    pub hi: V3,
     /// Children, or for a leaf the range of `order` it holds.
-    left: usize,
-    right: usize,
-    leaf: bool,
+    pub left: usize,
+    pub right: usize,
+    pub leaf: bool,
 }
 
-struct Tree {
-    nodes: Vec<Node>,
-    order: Vec<usize>,
+pub(crate) struct Tree {
+    pub nodes: Vec<Node>,
+    pub order: Vec<usize>,
 }
 
 const LEAF: usize = 8;
 
 /// A tree over items with `points` corners each, read from `data`
 /// (3 numbers a corner).
-fn build(data: &[f64], count: usize, points: usize) -> Tree {
+pub(crate) fn build(data: &[f64], count: usize, points: usize) -> Tree {
     let stride = points * 3;
     let mut lo = vec![[0.0; 3]; count];
     let mut hi = vec![[0.0; 3]; count];
@@ -201,7 +201,7 @@ fn box_gap(a: &Node, b: &Node) -> f64 {
 
 /// Walks two trees together, nearest pairs of boxes first, calling `pair`
 /// on items of leaves that could still beat `best`.
-fn walk(a: &Tree, b: &Tree, best: &mut f64, pair: &mut dyn FnMut(usize, usize, &mut f64)) {
+pub(crate) fn walk(a: &Tree, b: &Tree, best: &mut f64, pair: &mut dyn FnMut(usize, usize, &mut f64)) {
     if a.nodes.is_empty() || b.nodes.is_empty() {
         return;
     }
