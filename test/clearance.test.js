@@ -201,3 +201,59 @@ test('meshes with nothing in them, holes or numbers that are not any', () => {
     const { close } = measure.clearance([cube], [sheet], { within: 0.2 });
     assert.ok(close.every(({ gaps }) => gaps.every((gap) => gap >= 0)));
 });
+
+test('many parts are measured with all that are near them', async () => {
+    // Four in a row, 0.01 apart, in, 0.02 into the next, and one far away.
+    const parts = [box([0, 0, 0], [1, 1, 1]), box([1.01, 0, 0], [2, 1, 1]), box([1.98, 0, 0], [3, 1, 1]), box([9, 0, 0], [10, 1, 1]), { triangles: new Float32Array(0), faceStarts: [] }].map((one) => [one]);
+    const all = async (options) => {
+        const pairs = {};
+        let last = 0;
+        for await (const { done, one, two, found } of measure.clearances(parts, options)) {
+            assert.ok(done > last);
+            last = done;
+            if (found) pairs[`${one},${two}`] = found;
+        }
+        assert.ok(last === 1 || last === 0);
+        return pairs;
+    };
+    const pairs = await all();
+    assert.deepEqual(Object.keys(pairs).sort(), ['0,1', '1,2']);
+    near(pairs['0,1'].gap, 0.01);
+    near(pairs['1,2'].gap, -0.02);
+    assert.ok(pairs['0,1'].close.every(({ gaps }) => gaps.length > 0));
+    // One of them with the rest, or only some.
+    assert.deepEqual(Object.keys(await all({ only: (one, two) => one === 0 || two === 0 })), ['0,1']);
+    // Those further apart are measured where that is asked for.
+    near((await all({ reach: Infinity, within: 0 }))['2,3'].gap, 6);
+    // Stopping halfway leaves nothing behind that the next would trip over.
+    for await (const { found } of measure.clearances(parts)) { assert.ok(found); break; }
+    assert.equal(Object.keys(await all()).length, 2);
+    assert.deepEqual(await all({ only: () => false }), {});
+});
+
+test('parts that cross or hold each other are near, whatever their corners are', async () => {
+    const near = async (...parts) => { for await (const { found } of measure.clearances(parts.map((one) => [one]), { within: 0.001 })) return Boolean(found); return false; };
+    // A long bar through the middle of a wide plate: no corner or edge is near.
+    assert.equal(await near(box([-1, -1, -50], [1, 1, 50]), box([-50, -50, -0.5], [50, 50, 0.5])), true);
+    assert.equal(await near(box([-1, -1, -1], [1, 1, 1]), box([-9, -9, -9], [9, 9, 9])), true);
+    // A peg well clear of its hole's wall isn't, though the boxes cross.
+    assert.equal(await near(peg(0.3), block(0.5)), false);
+});
+
+test('colours that only change at some gaps are as right there', () => {
+    const steps = [0.005, 0.01, 0.03];
+    const lying = [1, 0, 0, 0, 0, 0, 1, 0, 0, -1, 0, 0, 0, 0, 0.5, 1];
+    const parts = [[{ ...peg(0.5, { n: 40 }), matrix: lying }], [box([-3, -3, -1], [3, 3, 0])]];
+    // How much of the plate is nearer than each.
+    const areas = (options) => {
+        const { close: [, { points, gaps }] } = measure.clearance(...parts, { within: 0.03, ...options });
+        return [steps.map((step) => {
+            const inside = [];
+            for (let t = 0; t < gaps.length; t += 3) if ((gaps[t] + gaps[t + 1] + gaps[t + 2]) / 3 < step) inside.push(...points.subarray(t * 3, t * 3 + 9));
+            return measure.surfaceArea(Float32Array.from(inside));
+        }), gaps.length];
+    };
+    const [[fine, many], [coarse, fewer]] = [areas({}), areas({ steps })];
+    assert.ok(fewer < many, `${fewer} of ${many}`);
+    fine.forEach((area, k) => assert.ok(Math.abs(area - coarse[k]) < area * 0.1, `${steps[k]}: ${area} and ${coarse[k]}`));
+});

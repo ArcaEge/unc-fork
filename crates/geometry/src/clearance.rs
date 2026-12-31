@@ -259,7 +259,7 @@ struct Face {
     closed: bool,
 }
 
-struct Part {
+pub struct Part {
     /// Nine numbers a triangle, facing out.
     triangles: Vec<f64>,
     normals: Vec<V3>,
@@ -271,6 +271,8 @@ struct Part {
     bent: Tree,
     off: f64,
     bodies: usize,
+    /// A corner of each body, to tell whether one is inside another part.
+    seeds: Vec<V3>,
     lo: V3,
     hi: V3,
 }
@@ -298,6 +300,11 @@ impl Part {
         distance(self.lo, self.hi)
     }
 
+    /// A part from the scratch buffer, laid out as `read` has it.
+    pub fn from(data: &[f64]) -> Part {
+        Part::read(data, &mut 0)
+    }
+
     /// Reads one part: its bodies' count, then for each its triangles' count
     /// and its faces', the triangles (nine numbers each), the faces' first
     /// triangles, and what each face is (nine numbers, 0 first for unknown).
@@ -307,7 +314,7 @@ impl Part {
             *at += n;
             part
         };
-        let mut part = Part { triangles: Vec::new(), normals: Vec::new(), faces: Vec::new(), face: Vec::new(), tree: Tree { nodes: Vec::new(), order: Vec::new() }, bent: Tree { nodes: Vec::new(), order: Vec::new() }, off: 0.0, bodies: 0, lo: [f64::INFINITY; 3], hi: [f64::NEG_INFINITY; 3] };
+        let mut part = Part { triangles: Vec::new(), normals: Vec::new(), faces: Vec::new(), face: Vec::new(), tree: Tree { nodes: Vec::new(), order: Vec::new() }, bent: Tree { nodes: Vec::new(), order: Vec::new() }, off: 0.0, bodies: 0, seeds: Vec::new(), lo: [f64::INFINITY; 3], hi: [f64::NEG_INFINITY; 3] };
         part.bodies = take(1)[0] as usize;
         for _ in 0..part.bodies {
             let count = take(1)[0] as usize;
@@ -315,7 +322,11 @@ impl Part {
             let triangles = take(count * 9);
             let starts = take(faces);
             let kinds = take(faces * 9);
+            let before = part.face.len();
             part.add(triangles, starts, kinds);
+            if part.face.len() > before {
+                part.seeds.push(part.corner(before, 0));
+            }
         }
         let count = part.face.len();
         for t in 0..count {
@@ -587,7 +598,8 @@ impl Part {
 
     /// The gap from a point to it, with the nearest of its triangles, the place
     /// on that and how far it is: less than nothing where the point is inside.
-    fn gap(&self, p: V3, triangle: usize, q: V3, straight: f64) -> f64 {
+    /// `side` is less or more than nothing where it is known to be in or out.
+    fn gap(&self, p: V3, triangle: usize, q: V3, straight: f64, side: f64) -> f64 {
         let face = self.face_of(triangle);
         // How far the surface itself is, where that is the one that is near
         // (and not its edge).
@@ -600,11 +612,16 @@ impl Part {
         // Straight out from the middle of a triangle, that says which side it is
         // on. Off an edge, or in what may be several bodies, it takes a look
         // all the way out.
+        let curve = self.curve_at(p);
+        // (On the surface itself, rounding has it on either side.)
+        if let (Some(exact), None) = (exact.filter(|exact| exact.abs() <= SAME), curve) {
+            return exact;
+        }
         let up = dot(sub(p, q), self.normals[triangle]);
-        let inside = if self.bodies == 1 && straight > SAME && up.abs() > straight * 0.999999 { up < 0.0 } else { self.holds(p) };
+        let inside = if side != 0.0 { side < 0.0 } else if self.bodies == 1 && straight > SAME && up.abs() > straight * 0.999999 { up < 0.0 } else { self.holds(p) };
         // Between a curve and the triangles it is drawn with, those have a
         // point on the wrong side of it.
-        if let Some((gap, way, off)) = self.curve_at(p) {
+        if let Some((gap, way, off)) = curve {
             if inside {
                 return if gap > -SAME { gap } else { -far.min(-gap) };
             }
@@ -612,7 +629,6 @@ impl Part {
                 return -far.min(-gap);
             }
         }
-        // (On the surface itself, rounding has it on either side.)
         match exact {
             Some(exact) if exact.abs() <= SAME => exact,
             _ if inside => -far,
@@ -684,7 +700,7 @@ fn polish(one: &Part, two: &Part, look: &mut Look, step: f64) {
     let other = look.other;
     let gap = |p: V3, reach: f64| {
         let (t, q, d) = two.nearest(p, reach)?;
-        (two.face[t] == other).then(|| two.gap(p, t, q, d))
+        (two.face[t] == other).then(|| two.gap(p, t, q, d, 0.0))
     };
     let mut step = step;
     for _ in 0..40 {
@@ -772,14 +788,11 @@ fn halves(a: V3, b: V3, c: V3, sides: [f64; 3], longest: f64) -> ([Triangle; 2],
 
 /// The pieces of `one` that are within `room` of `two` or inside it, with the
 /// gap at each corner. Pieces are halved until the gap goes evenly across them.
-fn close(one: &Part, two: &Part, room: f64, size: f64, out: &mut Vec<f32>) {
-    let coarse = size / 24.0;
-    let fine = size / 160.0;
-    let gap = |triangle: usize, p: V3, reach: f64| -> Option<f64> {
-        let (p, _) = one.on(triangle, p);
-        let (t, q, d) = two.nearest(p, reach)?;
-        Some(two.gap(p, t, q, d))
-    };
+fn close(one: &Part, two: &Part, how: &How, size: f64, out: &mut Vec<f32>) {
+    let How { room, detail, steps, .. } = *how;
+    let coarse = size / (24.0 * detail.sqrt());
+    let fine = size / (160.0 * detail);
+    let most = (PIECES as f64 * detail) as usize;
     struct Piece {
         triangle: usize,
         corners: Triangle,
@@ -787,8 +800,16 @@ fn close(one: &Part, two: &Part, room: f64, size: f64, out: &mut Vec<f32>) {
     }
     let far = room * 4.0;
     // Inside or outside by more than anyone asks: as good as one number.
-    let at = |triangle: usize, p: V3| {
-        gap(triangle, p, far).unwrap_or_else(|| if two.holds(one.on(triangle, p).0) { -far } else { far })
+    // `known` is the gap somewhere else and how far away that is: over less than
+    // the gap itself, nothing goes from out to in.
+    let at = |triangle: usize, p: V3, known: (f64, f64)| {
+        let (p, _) = one.on(triangle, p);
+        let side = if known.0.abs() > known.1 * 1.01 + (one.off + two.off) * 2.0 + SAME { known.0 } else { 0.0 };
+        match two.nearest(p, far) {
+            Some((t, q, d)) => two.gap(p, t, q, d, side),
+            None if side < 0.0 || (side == 0.0 && two.holds(p)) => -far,
+            None => far,
+        }
     };
     let mut queue = VecDeque::new();
     let (lo, hi) = (two.lo.map(|v| v - room), two.hi.map(|v| v + room));
@@ -812,24 +833,40 @@ fn close(one: &Part, two: &Part, room: f64, size: f64, out: &mut Vec<f32>) {
         }
         for k in 0..3 {
             if piece.gaps[k].is_nan() {
-                piece.gaps[k] = at(piece.triangle, piece.corners[k]);
+                // (The first of them tells it for the rest.)
+                let known = if k == 0 { (0.0, 0.0) } else { (piece.gaps[k - 1], distance(piece.corners[k], piece.corners[k - 1])) };
+                piece.gaps[k] = at(piece.triangle, piece.corners[k], known);
             }
         }
         let sides = [distance(a, b), distance(b, c), distance(c, a)];
         let longest = sides[0].max(sides[1]).max(sides[2]);
         let [ga, gb, gc] = piece.gaps;
         let across = if sides[0] == longest { (a, b, ga, gb) } else if sides[1] == longest { (b, c, gb, gc) } else { (c, a, gc, ga) };
-        let last = longest <= fine || pieces + queue.len() >= PIECES || depth > 40;
-        let half = if last { 0.0 } else { at(piece.triangle, middle(across.0, across.1)) };
+        let last = longest <= fine || pieces + queue.len() >= most || depth > 40;
+        let half = if last { 0.0 } else { at(piece.triangle, middle(across.0, across.1), if across.2.abs() > across.3.abs() { (across.2, longest / 2.0) } else { (across.3, longest / 2.0) }) };
         // Straight across it, but for less than would show.
         let straight = |gap: f64, wanted: f64| (gap - wanted).abs() < (gap.abs() * 0.05).clamp(2e-4, 1e-3);
-        let even = || straight(half, (across.2 + across.3) / 2.0) && (longest <= fine * 2.0 || straight(at(piece.triangle, centre), (ga + gb + gc) / 3.0));
+        let even = || {
+            let (wanted, whole) = ((across.2 + across.3) / 2.0, (ga + gb + gc) / 3.0);
+            let small = longest <= fine * 2.0;
+            if small && straight(half, wanted) {
+                return true;
+            }
+            let middling = at(piece.triangle, centre, (ga, distance(centre, a)));
+            if straight(half, wanted) && straight(middling, whole) {
+                return true;
+            }
+            // Between two steps it is all drawn alike, if it bends no further.
+            let bend = ((half - wanted).abs() + (middling - whole).abs()) * 2.0;
+            let (least, most) = [ga, gb, gc, half, middling].iter().fold((f64::INFINITY, f64::NEG_INFINITY), |(l, m), &gap| (l.min(gap), m.max(gap)));
+            !steps.is_empty() && steps.iter().all(|&step| least - bend > step || most + bend < step)
+        };
         if last || (longest <= coarse && even()) {
             // A curve touches in a point or along a line, which has no width to
             // colour: there, the pieces that it goes through are the contact.
             let least = piece.gaps.iter().fold(f64::INFINITY, |least, gap| least.min(gap.abs()));
             if longest <= fine && least < NONE * 8.0 {
-                let within = |p: V3| at(piece.triangle, p).abs() < NONE;
+                let within = |p: V3| at(piece.triangle, p, (0.0, 0.0)).abs() < NONE;
                 let touching = if least < NONE { (0..3).find(|&k| piece.gaps[k].abs() < NONE).map(|k| piece.corners[k]) } else { [centre, middle(a, b), middle(b, c), middle(c, a)].into_iter().find(|&p| within(p)) };
                 let apart = (0..3).max_by(|&a, &b| piece.gaps[a].abs().total_cmp(&piece.gaps[b].abs())).filter(|&k| piece.gaps[k].abs() >= NONE);
                 if let (Some(on), Some(k)) = (touching, apart) {
@@ -857,6 +894,13 @@ fn close(one: &Part, two: &Part, room: f64, size: f64, out: &mut Vec<f32>) {
     }
 }
 
+/// Whether a triangle is all on one side of another's plane, and at least
+/// `reach` from it: nothing on the two is nearer than that.
+fn beyond(corners: &Triangle, on: V3, normal: V3, reach: f64) -> bool {
+    let up = corners.map(|p| dot(sub(p, on), normal));
+    up.iter().all(|&d| d >= reach) || up.iter().all(|&d| d <= -reach)
+}
+
 /// The closest that two parts that don't touch come, if that is less than
 /// `best`: triangles as they are drawn.
 fn closest(one: &Part, two: &Part, best: f64) -> Option<(f64, V3, V3)> {
@@ -864,6 +908,9 @@ fn closest(one: &Part, two: &Part, best: f64) -> Option<(f64, V3, V3)> {
     let mut found = None;
     walk(&one.tree, &two.tree, &mut best, &mut |x, y, best| {
         let (a, b) = (one.corners(x), two.corners(y));
+        if beyond(&a, b[0], two.normals[y], *best) || beyond(&b, a[0], one.normals[x], *best) {
+            return;
+        }
         let mut keep = |p: V3, q: V3| {
             let d = distance(p, q);
             if d < *best {
@@ -887,8 +934,61 @@ fn closest(one: &Part, two: &Part, best: f64) -> Option<(f64, V3, V3)> {
     found
 }
 
-/// The two parts from the scratch buffer, after how near is near enough for
-/// the colours. Writes to `result`:
+/// How to measure two parts: how near is near enough for the colours, how
+/// finely those are cut up (1 for the finest), and how near the two have to come
+/// for anything to be told of them.
+pub struct How<'a> {
+    pub room: f64,
+    pub detail: f64,
+    pub reach: f64,
+    /// The gaps where one colour ends and the next begins, if that is all that
+    /// is drawn of them.
+    pub steps: &'a [f64],
+}
+
+/// Whether any two triangles come within `reach` of each other, or cross.
+fn near(one: &Part, two: &Part, reach: f64) -> bool {
+    let mut best = reach;
+    let mut found = false;
+    walk(&one.tree, &two.tree, &mut best, &mut |x, y, best| {
+        if found {
+            return;
+        }
+        let (a, b) = (one.corners(x), two.corners(y));
+        if beyond(&a, b[0], two.normals[y], reach) || beyond(&b, a[0], one.normals[x], reach) {
+            return;
+        }
+        let through = |part: &Part, triangle: usize, sides: &[V3; 3]| {
+            (0..3).any(|k| part.crosses(sides[k], sub(sides[(k + 1) % 3], sides[k]), triangle).is_some_and(|at| (0.0..=1.0).contains(&at)))
+        };
+        let close = |p: V3, q: V3| distance(p, q) < reach;
+        found = a.iter().any(|&p| close(p, closest_on_triangle(p, b[0], b[1], b[2])))
+            || b.iter().any(|&q| close(q, closest_on_triangle(q, a[0], a[1], a[2])))
+            || through(two, y, &a)
+            || through(one, x, &b)
+            || (0..9).any(|k| {
+                let (i, j) = (k / 3, k % 3);
+                let (p, q) = closest_on_segments(a[i], a[(i + 1) % 3], b[j], b[(j + 1) % 3]);
+                close(p, q)
+            });
+        if found {
+            // Nothing is nearer than that, so the rest is passed over.
+            *best = -1.0;
+        }
+    });
+    found
+}
+
+/// Whether two parts come within `reach`, or one is inside the other.
+fn meet(one: &Part, two: &Part, reach: f64) -> bool {
+    if (0..3).any(|m| one.lo[m] - two.hi[m] > reach || two.lo[m] - one.hi[m] > reach) {
+        return false;
+    }
+    near(one, two, reach + one.off + two.off + SAME) || one.seeds.iter().any(|&p| two.holds(p)) || two.seeds.iter().any(|&p| one.holds(p))
+}
+
+/// Measures two parts. False, with nothing written, where they don't come
+/// within `how.reach` of each other. Otherwise writes to `result`:
 ///
 /// - the closest gap (-1 for none that is nearer than a side's) and its two
 ///   points
@@ -898,17 +998,19 @@ fn closest(one: &Part, two: &Part, best: f64) -> Option<(f64, V3, V3)> {
 ///   there, the two faces, and which part it is from (0 or 1)
 /// - how many triangles of each part are in `floats`: x, y, z and the gap for
 ///   each of their corners
-pub fn clearance(data: &[f64], result: &mut Vec<f64>, floats: &mut Vec<f32>) {
+pub fn clearance(one: &Part, two: &Part, how: &How, result: &mut Vec<f64>, floats: &mut Vec<f32>) -> bool {
     result.clear();
     floats.clear();
-    let room = data[0];
-    let mut at = 1;
-    let parts = [Part::read(data, &mut at), Part::read(data, &mut at)];
+    let room = how.room;
+    if how.reach.is_finite() && !meet(one, two, how.reach) {
+        return false;
+    }
+    let parts = [one, two];
     let size = parts[0].size().min(parts[1].size());
     let mut looks = Vec::new();
     if size.is_finite() && size > 0.0 {
         for k in 0..2 {
-            let (one, two) = (&parts[k], &parts[1 - k]);
+            let (one, two) = (parts[k], parts[1 - k]);
             // Around a big part, only what is about the small one matters: the
             // rest is looked at from there.
             let apart = (0..3).map(|m| (one.lo[m] - two.hi[m]).max(two.lo[m] - one.hi[m])).fold(0.0, f64::max);
@@ -950,7 +1052,7 @@ pub fn clearance(data: &[f64], result: &mut Vec<f64>, floats: &mut Vec<f32>) {
     let least = looks.iter().map(|(look, _)| look.gap).fold(f64::INFINITY, f64::min);
     // Curves drawn as triangles come out a little nearer than they are.
     let slack = parts.iter().map(|part| part.faces.iter().map(|f| if matches!(f.surface, Some(Surface::Plane { .. })) { 0.0 } else { f.off }).fold(0.0, f64::max)).sum::<f64>();
-    let nearer = if least > slack { closest(&parts[0], &parts[1], least - slack - SAME) } else { None };
+    let nearer = if least > slack { closest(one, two, least - slack - SAME) } else { None };
     match nearer {
         Some((gap, p, q)) => {
             result.push(gap);
@@ -992,8 +1094,9 @@ pub fn clearance(data: &[f64], result: &mut Vec<f64>, floats: &mut Vec<f32>) {
     for k in 0..2 {
         let before = floats.len();
         if size.is_finite() && size > 0.0 && room > 0.0 {
-            close(&parts[k], &parts[1 - k], room, size, floats);
+            close(parts[k], parts[1 - k], how, size, floats);
         }
         result.push(((floats.len() - before) / 12) as f64);
     }
+    true
 }

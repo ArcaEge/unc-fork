@@ -2,7 +2,7 @@
 // whether a peg fits its hole, or a lid its box.
 
 import { add, at, cross, dot, length, scale, sub, unit } from '../core/vectors.js';
-import { clearanceOf } from '../kernels/shared.js';
+import { clearanceOf, clearancePart } from '../kernels/shared.js';
 
 // Gaps that are the same but for rounding, in centimetres (0.2 micron), and
 // the cosine of an angle that two directions count as one within (3 degrees).
@@ -20,7 +20,7 @@ const place = (looks, k) => at(looks, k * LOOK + 1);
 const way = (looks, k) => at(looks, k * LOOK + 4);
 
 // The box around a part's bodies: its corners, its middle and its size.
-function boxOf(bodies) {
+export function boxOf(bodies) {
     const min = [Infinity, Infinity, Infinity];
     const max = [-Infinity, -Infinity, -Infinity];
     for (const { triangles, matrix: m } of bodies) {
@@ -67,10 +67,21 @@ function sameRound(a, b) {
 //   `smallest` and `largest` are { gap, pair }
 // - `close`: for each part { points, gaps }, the triangles of it that are
 //   nearer to the other than `within`, or inside it, and the gap at each of
-//   their corners
-export function clearance(one, two, { within = 0 } = {}) {
-    const { nearer, faces, looks, close } = clearanceOf([one, two], within);
-    const inner = isInside(boxOf(two), boxOf(one)) ? 1 : 0;
+//   their corners. With `steps`, the gaps where what is drawn of them changes
+//   (such as where a colour ends), they are only as fine as that needs
+export function clearance(one, two, { within = 0, steps = [] } = {}) {
+    const parts = [];
+    try {
+        for (const bodies of [one, two]) parts.push(clearancePart(bodies));
+        return sorted(clearanceOf(...parts, { within, steps, detail: 1, reach: Infinity }), boxOf(one), boxOf(two));
+    } finally {
+        for (const part of parts) part.drop();
+    }
+}
+
+// What was found of two parts as sides, given the boxes around them.
+export function sorted({ nearer, faces, looks, close }, one, two) {
+    const inner = isInside(two, one) ? 1 : 0;
     const count = looks.length / LOOK;
     const partOf = (k) => looks[k * LOOK + 9];
     // The two faces that look at each other, the inner part's first.

@@ -15,7 +15,7 @@ const MOST = 0.98;
 
 // Resolves once the page has drawn, or could have: one in the background is
 // never asked to.
-const turn = () => new Promise((resolve) => {
+export const turn = () => new Promise((resolve) => {
     if (typeof requestAnimationFrame !== 'function') { setTimeout(resolve); return; }
     const late = setTimeout(resolve, 50);
     requestAnimationFrame(() => { clearTimeout(late); setTimeout(resolve); });
