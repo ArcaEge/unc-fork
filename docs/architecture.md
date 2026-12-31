@@ -8,7 +8,7 @@ src/
   kernels/      loads unc.wasm and cadmpeg's modules, and passes numbers in and out of them
   occt/         OpenCascade in a worker, for FreeCAD, STEP, IGES and BREP
   assembly/     joints and dragging
-  measure/      curves, faces, distances, mass
+  measure/      curves, faces, distances, the gaps between two parts, mass
   export/       writes bodies as 3MF and STL, and through cadmpeg as the rest
   formats/      one folder for each kind of file
 crates/

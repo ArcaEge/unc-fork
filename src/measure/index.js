@@ -3,6 +3,7 @@
 // design that has opened).
 
 export { between } from './between.js';
+export { clearance } from './clearance.js';
 export { describeCurve, planeThrough } from './curves.js';
 export { describeFace } from './faces.js';
 export { massOf, properties, surfaceArea } from './mass.js';

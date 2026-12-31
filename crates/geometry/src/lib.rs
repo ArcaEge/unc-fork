@@ -6,6 +6,7 @@
 #![allow(clippy::too_many_arguments)]
 
 pub mod bodies;
+pub mod clearance;
 pub mod earcut;
 pub mod faces;
 pub mod js;

@@ -187,3 +187,97 @@ function bodyOut(e) {
     };
     return body;
 }
+
+const KINDS = [null, 'plane', 'cylinder', 'cone', 'sphere', 'torus'];
+const NONE = [0, 0, 0];
+
+// How two parts sit against each other (clearance.rs). Each is a list of
+// bodies: { triangles, matrix (4x4, by columns, or null), faceStarts,
+// faceSurfaces }. Gives { nearer, faces, looks, close }:
+//
+// - `nearer`: the closest the two come, as closestBetween gives it, where that
+//   is nearer than any look, else null
+// - `faces`: each part's faces as [{ kind, point, axis, radius, major, minor,
+//   hole }], kind null where it isn't known
+// - `looks`: every place where they face each other, ten numbers each: the gap
+//   (less than 0 where they overlap), the place, the way out there, the two
+//   faces and which part it is on
+// - `close`: for each part { points, gaps }, the triangles of it that are
+//   within `within` of the other, and the gap at each corner
+export function clearanceOf(parts, within) {
+    const e = exportsOf();
+    const startsOf = ({ faceStarts }) => (faceStarts?.length ? faceStarts : [0]);
+    let size = 1;
+    for (const bodies of parts) {
+        size += 1;
+        for (const body of bodies) size += 2 + Math.floor(body.triangles.length / 9) * 9 + startsOf(body).length * 10;
+    }
+    let at = e.scratch(size) >>> 3;
+    const v = heap();
+    v[at++] = within;
+    for (const bodies of parts) {
+        v[at++] = bodies.length;
+        for (const { triangles, matrix: m, faceStarts, faceSurfaces } of bodies) {
+            const count = Math.floor(triangles.length / 9) * 9;
+            const starts = startsOf({ faceStarts });
+            v[at++] = count / 9;
+            v[at++] = starts.length;
+            if (m) {
+                for (let k = 0; k < count; k += 3) {
+                    const [x, y, z] = [triangles[k], triangles[k + 1], triangles[k + 2]];
+                    v[at++] = m[0] * x + m[4] * y + m[8] * z + m[12];
+                    v[at++] = m[1] * x + m[5] * y + m[9] * z + m[13];
+                    v[at++] = m[2] * x + m[6] * y + m[10] * z + m[14];
+                }
+            } else {
+                v.set(count === triangles.length ? triangles : triangles.subarray(0, count), at);
+                at += count;
+            }
+            v.set(starts, at);
+            at += starts.length;
+            for (let f = 0; f < starts.length; f++) {
+                const s = faceSurfaces?.[f];
+                const kind = Math.max(KINDS.indexOf(s?.kind), 0);
+                const p = (kind && s.point) || NONE;
+                const n = (kind && (s.normal || s.axis)) || NONE;
+                // (A size is only the same after a move that keeps sizes; one
+                // that doesn't fails the check that its corners are on it.)
+                v[at] = kind;
+                for (let k = 0; k < 3; k++) {
+                    v[at + 1 + k] = m ? m[k] * p[0] + m[4 + k] * p[1] + m[8 + k] * p[2] + m[12 + k] : p[k];
+                    v[at + 4 + k] = m ? m[k] * n[0] + m[4 + k] * n[1] + m[8 + k] * n[2] : n[k];
+                }
+                v[at + 7] = kind === 3 ? s.angle : kind === 5 ? s.major : s?.radius ?? 0;
+                v[at + 8] = kind === 5 ? s.minor : 0;
+                at += 9;
+            }
+        }
+    }
+    e.clearance();
+    const r = new Float64Array(e.memory.buffer, e.result(), e.result_len());
+    let k = 0;
+    const next = (n) => Array.from(r.subarray(k, (k += n)));
+    const [gap, ...ends] = next(7);
+    const faces = [0, 1].map(() => Array.from({ length: next(1)[0] }, () => {
+        const n = next(10);
+        const kind = KINDS[n[0]];
+        return {
+            kind, point: n.slice(1, 4), axis: n.slice(4, 7), hole: n[9] < 0,
+            ...(kind === 'torus' ? { major: n[7], minor: n[8] } : kind === 'cone' ? { angle: n[7] } : { radius: n[7] }),
+        };
+    }));
+    const looks = Float64Array.from(r.subarray(k + 1, (k += 1 + r[k] * 10)));
+    let from = e.floats() >>> 2;
+    const close = next(2).map((count) => {
+        const f = new Float32Array(e.memory.buffer, from * 4, count * 12);
+        from += count * 12;
+        const points = new Float32Array(count * 9);
+        const gaps = new Float32Array(count * 3);
+        for (let corner = 0; corner < count * 3; corner++) {
+            points.set(f.subarray(corner * 4, corner * 4 + 3), corner * 3);
+            gaps[corner] = f[corner * 4 + 3];
+        }
+        return { points, gaps };
+    });
+    return { nearer: gap < 0 ? null : { gap, pair: [ends.slice(0, 3), ends.slice(3)] }, faces, looks, close };
+}
