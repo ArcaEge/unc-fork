@@ -186,6 +186,7 @@ A joint may have `limits`: `{ turn, slide }`, each `[min, max]` (radians, or cen
 - `describeFace(triangles)`: its area, middle, and normal if it is flat
 - `between(one, two)`: the gap, where it is, the angle, and the distance between axes and planes
 - `clearance(one, two, { within })`: the gaps between two parts, see below
+- `clearances(parts, { within })`: the same for all parts of an assembly that are near each other
 - `planeThrough(points)`, `massOf(triangles)`, `surfaceArea(triangles)`
 
 `clearance` tells whether one part fits another. Each part is a list of bodies, `{ triangles, matrix, faceStarts, faceSurfaces }`, with `matrix` null for one that is where it was drawn. For a `copy`, pass what it is `of` and its matrix.
@@ -195,6 +196,18 @@ const { gap, sides, close } = measure.clearance([peg], [plate], { within: 0.03 }
 ```
 
 `gap` is the smallest there is, and less than 0 where the parts overlap. `sides` has every side where they face each other, the tightest first: a `flat` one with the `direction` it is on (as seen from the part that is in the other, or else the first), a `round` one for a shaft in its hole, with both `diameters`, and one `curved` one for all else. Each has its `smallest` and `largest` gap and where those are. `close` is for drawing: the triangles of each part that are nearer to the other than `within`, or inside it, with the gap at each corner. Where a curve touches in a point or along a line, the triangles it goes through have a gap of 0. Without `within` it is empty, which takes much less time.
+
+With `steps`, the gaps where what is drawn of `close` changes, such as where a colour ends, it is only cut up as finely as that needs.
+
+`clearances` measures any two of a list of parts that come within `reach` of each other (`within`, if not given) or overlap, in workers where there are any, and gives each as it is found:
+
+```js
+for await (const { done, one, two, found } of measure.clearances(parts, { within: 0.03 })) {
+    if (found) console.log(names[one], names[two], found.gap);
+}
+```
+
+`one` and `two` are places in `parts`, `found` is what `clearance` gives, or null for two that turned out to be further apart, and `done` goes to 1. `only(one, two)` says which pairs are wanted. `detail` is how finely `close` is cut up: 1 is as fine as `clearance`, and without it there is less the more pairs there are. Leaving the loop ends the work.
 
 Cylinders, cones, balls, rings and flat faces are measured as what they are, from `faceSurfaces` or from the corners of their triangles. Other curves are measured as the triangles they are drawn with, and so are the curves of a file that only has flat pieces, such as an STL. A body with holes in its surface has no inside, so nothing overlaps it.
 

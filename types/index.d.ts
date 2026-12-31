@@ -302,12 +302,25 @@ export interface Clearance {
     /** For each part, the triangles of it that are near the other, and the gap at each of their corners. */
     close: [{ points: Float32Array; gaps: Float32Array }, { points: Float32Array; gaps: Float32Array }];
 }
+export interface ClearanceOptions {
+    /** How near counts as `close`, in centimetres. */
+    within?: number;
+    /** The gaps where what is drawn of `close` changes, such as where a colour ends: it is only as fine as that needs. */
+    steps?: number[];
+}
 export namespace measure {
     function describeCurve(segments: Segment[]): Curve;
     function describeFace(triangles: [Vector, Vector, Vector][]): Face | null;
     function between(one: Pick, two: Pick): Between;
     /** The gaps between two parts on every side they face each other; `within` is how near counts as `close`. */
-    function clearance(one: PlacedBody[], two: PlacedBody[], options?: { within?: number }): Clearance;
+    function clearance(one: PlacedBody[], two: PlacedBody[], options?: ClearanceOptions): Clearance;
+    /**
+     * The gaps between any two of `parts` that come within `reach` of each other (`within`, if not given) or overlap,
+     * as they are found. `found` is null for two that turn out to be further apart, and `done` goes to 1. Measured in
+     * workers where there are any. `detail` is how finely `close` is cut up: less where there are more pairs, 1 as
+     * `clearance` has it.
+     */
+    function clearances(parts: PlacedBody[][], options?: ClearanceOptions & { reach?: number; detail?: number; only?(one: number, two: number): boolean }): AsyncGenerator<{ done: number; one: number; two: number; found: Clearance | null }, void, void>;
     function planeThrough(values: ArrayLike<number>): { point: Vector; normal: Vector } | null;
     function massOf(triangles: Float32Array): Mass;
     function surfaceArea(triangles: Float32Array): number;

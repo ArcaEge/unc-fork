@@ -191,9 +191,58 @@ function bodyOut(e) {
 const KINDS = [null, 'plane', 'cylinder', 'cone', 'sphere', 'torus'];
 const NONE = [0, 0, 0];
 
-// How two parts sit against each other (clearance.rs). Each is a list of
+// Takes in a part whose gaps are to be measured (clearance.rs): a list of
 // bodies: { triangles, matrix (4x4, by columns, or null), faceStarts,
-// faceSurfaces }. Gives { nearer, faces, looks, close }:
+// faceSurfaces }. `drop()` lets it go, which has to be done.
+export function clearancePart(bodies) {
+    const e = exportsOf();
+    const startsOf = ({ faceStarts }) => (faceStarts?.length ? faceStarts : [0]);
+    let size = 1;
+    for (const body of bodies) size += 2 + Math.floor(body.triangles.length / 9) * 9 + startsOf(body).length * 10;
+    let at = e.scratch(size) >>> 3;
+    const v = heap();
+    v[at++] = bodies.length;
+    for (const { triangles, matrix: m, faceStarts, faceSurfaces } of bodies) {
+        const count = Math.floor(triangles.length / 9) * 9;
+        const starts = startsOf({ faceStarts });
+        v[at++] = count / 9;
+        v[at++] = starts.length;
+        if (m) {
+            for (let k = 0; k < count; k += 3) {
+                const [x, y, z] = [triangles[k], triangles[k + 1], triangles[k + 2]];
+                v[at++] = m[0] * x + m[4] * y + m[8] * z + m[12];
+                v[at++] = m[1] * x + m[5] * y + m[9] * z + m[13];
+                v[at++] = m[2] * x + m[6] * y + m[10] * z + m[14];
+            }
+        } else {
+            v.set(count === triangles.length ? triangles : triangles.subarray(0, count), at);
+            at += count;
+        }
+        v.set(starts, at);
+        at += starts.length;
+        for (let f = 0; f < starts.length; f++) {
+            const s = faceSurfaces?.[f];
+            const kind = Math.max(KINDS.indexOf(s?.kind), 0);
+            const p = (kind && s.point) || NONE;
+            const n = (kind && (s.normal || s.axis)) || NONE;
+            // (A size is only the same after a move that keeps sizes; one
+            // that doesn't fails the check that its corners are on it.)
+            v[at] = kind;
+            for (let k = 0; k < 3; k++) {
+                v[at + 1 + k] = m ? m[k] * p[0] + m[4 + k] * p[1] + m[8 + k] * p[2] + m[12 + k] : p[k];
+                v[at + 4 + k] = m ? m[k] * n[0] + m[4 + k] * n[1] + m[8 + k] * n[2] : n[k];
+            }
+            v[at + 7] = kind === 3 ? s.angle : kind === 5 ? s.major : s?.radius ?? 0;
+            v[at + 8] = kind === 5 ? s.minor : 0;
+            at += 9;
+        }
+    }
+    const id = e.clearance_part();
+    return { id, drop: () => e.clearance_drop(id) };
+}
+
+// How two of those sit against each other: null where they don't come within
+// `reach`. Gives { nearer, faces, looks, close }:
 //
 // - `nearer`: the closest the two come, as closestBetween gives it, where that
 //   is nearer than any look, else null
@@ -203,57 +252,13 @@ const NONE = [0, 0, 0];
 //   (less than 0 where they overlap), the place, the way out there, the two
 //   faces and which part it is on
 // - `close`: for each part { points, gaps }, the triangles of it that are
-//   within `within` of the other, and the gap at each corner
-export function clearanceOf(parts, within) {
+//   within `within` of the other, and the gap at each corner, cut up as finely
+//   as `detail` (1 for the finest), and only as `steps` need it where any are
+//   given: the gaps where what is drawn changes
+export function clearanceOf(one, two, { within, detail, reach, steps }) {
     const e = exportsOf();
-    const startsOf = ({ faceStarts }) => (faceStarts?.length ? faceStarts : [0]);
-    let size = 1;
-    for (const bodies of parts) {
-        size += 1;
-        for (const body of bodies) size += 2 + Math.floor(body.triangles.length / 9) * 9 + startsOf(body).length * 10;
-    }
-    let at = e.scratch(size) >>> 3;
-    const v = heap();
-    v[at++] = within;
-    for (const bodies of parts) {
-        v[at++] = bodies.length;
-        for (const { triangles, matrix: m, faceStarts, faceSurfaces } of bodies) {
-            const count = Math.floor(triangles.length / 9) * 9;
-            const starts = startsOf({ faceStarts });
-            v[at++] = count / 9;
-            v[at++] = starts.length;
-            if (m) {
-                for (let k = 0; k < count; k += 3) {
-                    const [x, y, z] = [triangles[k], triangles[k + 1], triangles[k + 2]];
-                    v[at++] = m[0] * x + m[4] * y + m[8] * z + m[12];
-                    v[at++] = m[1] * x + m[5] * y + m[9] * z + m[13];
-                    v[at++] = m[2] * x + m[6] * y + m[10] * z + m[14];
-                }
-            } else {
-                v.set(count === triangles.length ? triangles : triangles.subarray(0, count), at);
-                at += count;
-            }
-            v.set(starts, at);
-            at += starts.length;
-            for (let f = 0; f < starts.length; f++) {
-                const s = faceSurfaces?.[f];
-                const kind = Math.max(KINDS.indexOf(s?.kind), 0);
-                const p = (kind && s.point) || NONE;
-                const n = (kind && (s.normal || s.axis)) || NONE;
-                // (A size is only the same after a move that keeps sizes; one
-                // that doesn't fails the check that its corners are on it.)
-                v[at] = kind;
-                for (let k = 0; k < 3; k++) {
-                    v[at + 1 + k] = m ? m[k] * p[0] + m[4 + k] * p[1] + m[8 + k] * p[2] + m[12 + k] : p[k];
-                    v[at + 4 + k] = m ? m[k] * n[0] + m[4 + k] * n[1] + m[8 + k] * n[2] : n[k];
-                }
-                v[at + 7] = kind === 3 ? s.angle : kind === 5 ? s.major : s?.radius ?? 0;
-                v[at + 8] = kind === 5 ? s.minor : 0;
-                at += 9;
-            }
-        }
-    }
-    e.clearance();
+    write(steps);
+    if (!e.clearance(one.id, two.id, within, detail, reach, steps.length)) return null;
     const r = new Float64Array(e.memory.buffer, e.result(), e.result_len());
     let k = 0;
     const next = (n) => Array.from(r.subarray(k, (k += n)));

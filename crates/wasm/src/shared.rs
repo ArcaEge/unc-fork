@@ -13,12 +13,47 @@ pub extern "C" fn closest_between() {
     unsafe { measure::closest_between(&SCRATCH, &mut OUT) }
 }
 
-/// The room between two parts in the scratch buffer (see clearance.rs for the
-/// layouts). The numbers go to `result`, and the triangles near the other
-/// part, with the gap at each corner, to `floats`.
+/// The parts whose gaps are being measured, until each is let go: finding out
+/// what their faces are is work that every pair of them shares.
+static mut PARTS: Vec<Option<clearance::Part>> = Vec::new();
+
+/// Takes in the part in the scratch buffer (see clearance.rs for the layout),
+/// and gives the number to ask for it by.
 #[no_mangle]
-pub extern "C" fn clearance() {
-    unsafe { clearance::clearance(&SCRATCH, &mut RESULT, &mut FLOATS) }
+pub extern "C" fn clearance_part() -> usize {
+    unsafe {
+        let part = Some(clearance::Part::from(&SCRATCH));
+        match PARTS.iter().position(Option::is_none) {
+            Some(free) => {
+                PARTS[free] = part;
+                free
+            }
+            None => {
+                PARTS.push(part);
+                PARTS.len() - 1
+            }
+        }
+    }
+}
+#[no_mangle]
+pub extern "C" fn clearance_drop(part: usize) {
+    unsafe {
+        if let Some(part) = PARTS.get_mut(part) {
+            *part = None;
+        }
+    }
+}
+
+/// The room between two of them. The numbers go to `result`, and the triangles
+/// near the other part, with the gap at each corner, to `floats`. The first
+/// `steps` numbers in the scratch buffer are where its colours change. Gives 0
+/// where they aren't within `reach`.
+#[no_mangle]
+pub extern "C" fn clearance(one: usize, two: usize, room: f64, detail: f64, reach: f64, steps: usize) -> u32 {
+    unsafe {
+        let (Some(Some(one)), Some(Some(two))) = (PARTS.get(one), PARTS.get(two)) else { return 0 };
+        clearance::clearance(one, two, &clearance::How { room, detail, reach, steps: &SCRATCH[..steps] }, &mut RESULT, &mut FLOATS) as u32
+    }
 }
 
 // ---------- meshing a part (part.rs) ----------

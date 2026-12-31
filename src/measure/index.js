@@ -4,6 +4,7 @@
 
 export { between } from './between.js';
 export { clearance } from './clearance.js';
+export { clearances } from './clearances.js';
 export { describeCurve, planeThrough } from './curves.js';
 export { describeFace } from './faces.js';
 export { massOf, properties, surfaceArea } from './mass.js';
