@@ -76,6 +76,8 @@ Fusion's and SolidWorks' histories are read in workers, since one state can take
 
 A Fusion design has a crew of its own (`formats/fusion/crew.js`). One worker reads the history and answers for it. When a state has a lot of faces to mesh, up to three more help, leaving a core for the page. They never see the file: each is lent some faces with all it takes to mesh them (`crates/fusion/src/jobs.rs`), so they need little memory. The worker keeps only the histories last asked about open, up to 16 MB of them, and is sent one again that it has let go of: an assembly can have hundreds. A helper that fails or doesn't answer is done without. `design.dispose()` ends the crew and gives its memory back.
 
+A Parasolid file's bodies are meshed by up to four workers, each but the first with a copy of the first one's memory. A body of thousands of faces is shared out about a thousand at a time (`PIECE` in `formats/parasolid/read.js`) and put together after (`joinedBody` in `kernels/parasolid.js`), so that no worker has all of a big one to hold or to do.
+
 ## Rounder meshes for drawing
 
 `core/rounded.js` with `crates/geometry/src/round.rs` divides the triangles of a body that is drawn until its curves are as round as is wanted. It is a step of its own, after a format has read a body, because most meshes come from the file (Fusion, SolidWorks) or from OpenCascade, and both stop at about 24 sides a turn. A face that is a cylinder, cone, ball or ring is found as the gap check finds it, and new corners are put exactly on it. Others follow their normals. Sides are divided and never triangles, so what was closed stays closed, and a flat face around a hole has its triangles laid anew where the rounder rim runs past a corner.

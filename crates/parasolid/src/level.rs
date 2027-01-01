@@ -349,7 +349,7 @@ mod tests {
     fn a_spline_goes_and_turns_as_it_is_seen_to() {
         let points: Vec<(Vec<f64>, f64)> = [[0.0, 0.0, 0.0, 1.0], [1.0, 2.0, 0.0, 0.5], [3.0, 1.0, 1.0, 2.0], [4.0, 0.0, 0.0, 1.0], [5.0, 3.0, 2.0, 1.0]].iter().map(|p| (p[..3].to_vec(), p[3])).collect();
         let n = Nurbs { degree: 3.0, knots: vec![0.0, 0.0, 0.0, 0.0, 0.4, 1.0, 1.0, 1.0, 1.0], points };
-        let curve = CurveAt::Spline(SplineCurve { n, lo: 0.0, hi: 1.0 });
+        let curve = CurveAt::Spline(SplineCurve { n, wide: 3, rising: true, lo: 0.0, hi: 1.0 });
         for t in [0.1, 0.39, 0.4, 0.7, 0.95] {
             let [p, d, e] = curve_bends(&curve, t).unwrap();
             let h = 1e-4;

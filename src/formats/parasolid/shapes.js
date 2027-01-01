@@ -14,10 +14,10 @@ export function readShapes(bytes, schema) {
 }
 
 // Those of a file that the module has open.
-export const shapesOf = (file) => ({ file, body: (k) => transmitBody(file, k) });
+export const shapesOf = (file) => ({ file, body: (k, piece) => transmitBody(file, k, piece) });
 
 const client = () => workerClient(() => new Worker(new URL('./worker.js', import.meta.url), { type: 'module' }));
-const bodyOf = (worker) => async (k) => (await worker.ask({ kind: 'body', k })).body;
+const bodyOf = (worker) => async (k, piece) => (await worker.ask({ kind: 'body', k, piece })).body;
 
 // The same, each with a promise for its answer; and `others(join, wanted)`, which
 // hands `join` what `body` is of more workers with the same file open, while
@@ -26,7 +26,7 @@ export async function openShapes(bytes, schema) {
     const worker = client();
     if (!worker.available) {
         const shapes = readShapes(bytes, schema);
-        return { ...shapes, body: async (k) => shapes.body(k), shape: async (k) => shapes.shape(k), others: async () => {} };
+        return { ...shapes, body: async (k, piece) => shapes.body(k, piece), shape: async (k) => shapes.shape(k), others: async () => {} };
     }
     const more = [];
     try {

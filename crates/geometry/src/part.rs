@@ -806,8 +806,9 @@ fn same_face(face: &PartFace, area_box: (f64, [f64; 6])) -> bool {
 pub fn mesh_part(faces: &[PartFace], edges: &[Edge], finished: Option<&Finished>) -> PartMesh {
     let edge_runs: Vec<Vec<V3>> = edges.iter().map(edge_points).collect();
     let mut handles: Vec<usize> = Vec::new();
-    let mut triangles: Vec<f64> = Vec::new();
-    let mut normals: Vec<f64> = Vec::new();
+    // (Halved as each face is done: a part can have millions of triangles.)
+    let mut triangles: Vec<f32> = Vec::new();
+    let mut normals: Vec<f32> = Vec::new();
     let mut face_starts = Vec::new();
     let mut face_ids = Vec::new();
     let mut approximate = 0;
@@ -897,16 +898,16 @@ pub fn mesh_part(faces: &[PartFace], edges: &[Edge], finished: Option<&Finished>
         }
         face_starts.push((triangles.len() / 9) as u32);
         face_ids.push(face.id);
-        triangles.extend_from_slice(&piece.positions);
+        triangles.extend(piece.positions.iter().map(|&x| x as f32));
         if piece.normals.len() == piece.positions.len() {
-            normals.extend_from_slice(&piece.normals);
+            normals.extend(piece.normals.iter().map(|&x| x as f32));
         } else {
             let p = &piece.positions;
             let mut k = 0;
             while k < p.len() {
                 let n = unit3(cross3(sub3([p[k + 3], p[k + 4], p[k + 5]], [p[k], p[k + 1], p[k + 2]]), sub3([p[k + 6], p[k + 7], p[k + 8]], [p[k], p[k + 1], p[k + 2]])));
                 for _ in 0..3 {
-                    normals.extend_from_slice(&n);
+                    normals.extend(n.map(|x| x as f32));
                 }
                 k += 9;
             }
@@ -919,8 +920,8 @@ pub fn mesh_part(faces: &[PartFace], edges: &[Edge], finished: Option<&Finished>
         face_starts.push(0);
     }
     PartMesh {
-        triangles: triangles.iter().map(|&x| x as f32).collect(),
-        normals: normals.iter().map(|&x| x as f32).collect(),
+        triangles,
+        normals,
         face_starts,
         face_ids,
         approximate,

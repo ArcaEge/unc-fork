@@ -8,7 +8,7 @@ import { readShapes, shapesOf } from './shapes.js';
 let shapes = null;
 
 onmessage = async ({ data }) => {
-    const { id, kind, k } = data;
+    const { id, kind, k, piece } = data;
     try {
         if (kind === 'like') {
             readyLike(data.like);
@@ -25,8 +25,8 @@ onmessage = async ({ data }) => {
             postMessage({ id, like, file: shapes.file }, [like.memory]);
         }
         if (kind === 'body') {
-            const body = shapes.body(k);
-            postMessage({ id, body }, [body.triangles, body.normals, body.faceStarts, body.edges, body.edgeStarts].map((list) => list.buffer));
+            const body = shapes.body(k, piece);
+            postMessage({ id, body }, [body.triangles, body.normals, body.faceStarts, body.edges, body.edgeStarts, body.edgeNodes].map((list) => list.buffer));
         }
         if (kind === 'shape') {
             const shape = shapes.shape(k);

@@ -76,19 +76,21 @@ pub extern "C" fn xt_open(length: usize, schema: usize) -> i32 {
     }
 }
 
-/// One of its bodies, meshed: 1, or 0 for none. `result` has the counts of
+/// One of its bodies, meshed, or as many of its faces as there are in `count`
+/// from `from` on (none for all of it): 1, or 0 for none. `result` has the counts of
 /// triangle floats, normal floats, edge floats and faces, and how many faces
 /// were approximated, then what file.rs's body() says of its edges and faces.
 /// The triangles, normals and edges are in `floats` and the face starts in
 /// `wholes`.
 #[no_mangle]
-pub extern "C" fn xt_body(handle: usize, k: usize) -> i32 {
+pub extern "C" fn xt_body(handle: usize, k: usize, from: usize, count: usize) -> i32 {
     unsafe {
         let Some(file) = PS_FILES.get_mut(handle).and_then(|f| f.as_mut()) else { return 0 };
         let PsFile { states, names, contents: Some(contents) } = &mut **file else { return 0 };
         let mut edges = Vec::new();
         let mut rest = Vec::new();
-        let Some(b) = contents.body(&states[0].nodes, names, k, &mut edges, &mut rest) else { return 0 };
+        let piece = (count > 0).then(|| from..from.saturating_add(count));
+        let Some(b) = contents.body(&states[0].nodes, names, k, piece, &mut edges, &mut rest) else { return 0 };
         RESULT = vec![b.mesh.triangles.len() as f64, b.mesh.normals.len() as f64, edges.len() as f64, b.face_nodes.len() as f64, b.mesh.approximate as f64];
         RESULT.extend(rest);
         FLOATS = b.mesh.triangles;
