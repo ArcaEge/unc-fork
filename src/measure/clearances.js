@@ -10,6 +10,8 @@ import { keeper } from './clearance-keeper.js';
 const DETAIL = [[60, 0.4], [300, 0.2], [1500, 0.1], [Infinity, 0.05]];
 // The same where they are cut along steps, which needs fewer pieces to be as right.
 const CUT = [[60, 0.2], [300, 0.1], [1500, 0.05], [Infinity, 0.03]];
+// The most workers: each has its own copy of the parts it is at.
+const CREW = 6;
 // How long the page is held up at a time where there are no workers, and how
 // long the workers are kept with nothing to do, in milliseconds.
 const BUSY = 30;
@@ -34,7 +36,7 @@ function here() {
 }
 function crewOf(count) {
     if (typeof Worker === 'undefined') return [here()];
-    while (crew.length < Math.min(count, Math.max(1, helpers()))) {
+    while (crew.length < Math.min(count, Math.max(1, helpers(CREW)))) {
         const client = workerClient(start);
         crew.push({
             drop: (keys) => client.tell({ kind: 'drop', keys }),

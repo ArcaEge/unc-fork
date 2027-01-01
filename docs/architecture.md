@@ -96,7 +96,7 @@ Browsers don't tell a page what it takes, so it is added up: the meshes kept, th
 
 Once a Fusion design is open and the page is idle, its history is read and the faces of a few likely steps are meshed, so that the first rollback is quick (`core/background.js`, `getReady` in `formats/fusion/rollback.js`). A rollback that is asked for goes first. Opening another file, calling off the opening or `dispose()` stops it. It is left out for big files on a device short of memory, and in Node.
 
-The gaps between an assembly's parts are measured in up to three workers (`measure/clearances.js`), which are kept for 20 seconds after. The page finds the pairs whose boxes are near, and gives each worker the next pair when it is done with one, with those of the two parts that it doesn't have yet. A part's surfaces are only worked out once in each, and it is let go after its last pair. A worker that fails is done without.
+The gaps between an assembly's parts are measured in up to six workers (`measure/clearances.js`), leaving two cores free, which are kept for 20 seconds after. The page finds the pairs whose boxes are near, and gives each worker the next pair when it is done with one, with those of the two parts that it doesn't have yet. A part's surfaces are only worked out once in each, and it is let go after its last pair. A worker that fails is done without.
 
 OpenCascade has a worker too, and up to two more while big FreeCAD shapes wait for it (`occt/mesher.js`), as far as the device has cores and memory for them. The pieces of a big STEP file get up to eight. The first worker compiles OpenCascade and hands it to the others, so it is fetched once.
 

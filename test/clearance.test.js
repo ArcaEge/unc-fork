@@ -231,6 +231,29 @@ test('many parts are measured with all that are near them', async () => {
     assert.deepEqual(await all({ only: () => false }), {});
 });
 
+test('an assembly is measured by six workers at most, with two cores left and one on a phone', async (t) => {
+    const was = { Worker: globalThis.Worker, navigator: Object.getOwnPropertyDescriptor(globalThis, 'navigator') };
+    t.after(() => {
+        globalThis.Worker = was.Worker;
+        if (was.navigator) Object.defineProperty(globalThis, 'navigator', was.navigator); else delete globalThis.navigator;
+    });
+    const row = Array.from({ length: 10 }, (_, k) => [box([k * 1.01, 0, 0], [k * 1.01 + 1, 1, 1])]);
+    const crewOn = async (navigator) => {
+        const made = [];
+        // (Each fails at once, so the page measures and the next run starts afresh.)
+        globalThis.Worker = class { constructor() { made.push(this); } postMessage({ id }) { if (id) setTimeout(() => this.onerror({})); } terminate() {} };
+        Object.defineProperty(globalThis, 'navigator', { value: navigator, configurable: true });
+        const fresh = await import(`../src/measure/clearances.js?${JSON.stringify(navigator)}`);
+        let found = 0;
+        for await (const one of fresh.clearances(row)) { if (!found) made.first = made.length; found += Boolean(one.found); }
+        assert.equal(found, 9);
+        return made.first;
+    };
+    assert.equal(await crewOn({ hardwareConcurrency: 16 }), 6);
+    assert.equal(await crewOn({ hardwareConcurrency: 6 }), 4);
+    assert.equal(await crewOn({ hardwareConcurrency: 8, maxTouchPoints: 5 }), 1);
+});
+
 test('parts that cross or hold each other are near, whatever their corners are', async () => {
     const near = async (...parts) => { for await (const { found } of measure.clearances(parts.map((one) => [one]), { within: 0.001 })) return Boolean(found); return false; };
     // A long bar through the middle of a wide plate: no corner or edge is near.

@@ -53,11 +53,12 @@ export function workerClient(start, other = () => {}) {
 }
 
 // How many workers are worth having beside the one a file is read in. One core
-// is left for the page, and a phone's few are slow and short of memory.
-export function helpers() {
+// is left for the page, and a phone's few are slow and short of memory. `most` is
+// for work that gains from more of them.
+export function helpers(most = 3) {
     const { hardwareConcurrency: cores = 2, deviceMemory: memory = 8, maxTouchPoints: touches = 0 } = globalThis.navigator || {};
     if (memory < 4) return 0;
-    return Math.max(0, Math.min(cores - 2, touches > 1 ? 1 : 3));
+    return Math.max(0, Math.min(cores - 2, touches > 1 ? 1 : most));
 }
 
 // `work(key)`, one key at a time, each answer kept in `done`. Asked for others
