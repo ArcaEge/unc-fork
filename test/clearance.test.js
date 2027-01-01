@@ -231,6 +231,29 @@ test('many parts are measured with all that are near them', async () => {
     assert.deepEqual(await all({ only: () => false }), {});
 });
 
+test('an assembly is measured by six workers at most, with two cores left and one on a phone', async (t) => {
+    const was = { Worker: globalThis.Worker, navigator: Object.getOwnPropertyDescriptor(globalThis, 'navigator') };
+    t.after(() => {
+        globalThis.Worker = was.Worker;
+        if (was.navigator) Object.defineProperty(globalThis, 'navigator', was.navigator); else delete globalThis.navigator;
+    });
+    const row = Array.from({ length: 10 }, (_, k) => [box([k * 1.01, 0, 0], [k * 1.01 + 1, 1, 1])]);
+    const crewOn = async (navigator) => {
+        const made = [];
+        // (Each fails at once, so the page measures and the next run starts afresh.)
+        globalThis.Worker = class { constructor() { made.push(this); } postMessage({ id }) { if (id) setTimeout(() => this.onerror({})); } terminate() {} };
+        Object.defineProperty(globalThis, 'navigator', { value: navigator, configurable: true });
+        const fresh = await import(`../src/measure/clearances.js?${JSON.stringify(navigator)}`);
+        let found = 0;
+        for await (const one of fresh.clearances(row)) { if (!found) made.first = made.length; found += Boolean(one.found); }
+        assert.equal(found, 9);
+        return made.first;
+    };
+    assert.equal(await crewOn({ hardwareConcurrency: 16 }), 6);
+    assert.equal(await crewOn({ hardwareConcurrency: 6 }), 4);
+    assert.equal(await crewOn({ hardwareConcurrency: 8, maxTouchPoints: 5 }), 1);
+});
+
 test('parts that cross or hold each other are near, whatever their corners are', async () => {
     const near = async (...parts) => { for await (const { found } of measure.clearances(parts.map((one) => [one]), { within: 0.001 })) return Boolean(found); return false; };
     // A long bar through the middle of a wide plate: no corner or edge is near.
@@ -256,4 +279,76 @@ test('colours that only change at some gaps are as right there', () => {
     const [[fine, many], [coarse, fewer]] = [areas({}), areas({ steps })];
     assert.ok(fewer < many, `${fewer} of ${many}`);
     fine.forEach((area, k) => assert.ok(Math.abs(area - coarse[k]) < area * 0.1, `${steps[k]}: ${area} and ${coarse[k]}`));
+});
+
+test('colours end where the gap does, however coarsely a part is drawn or cut up', async () => {
+    const steps = [-5e-4, 5e-4, 0.0095, 0.0295, 0.0495];
+    const area = (one, from, to) => {
+        const inside = [];
+        for (let t = 0; t < one.gaps.length; t += 3) {
+            const gap = (one.gaps[t] + one.gaps[t + 1] + one.gaps[t + 2]) / 3;
+            if (gap >= from && gap < to) inside.push(...one.points.subarray(t * 3, t * 3 + 9));
+        }
+        return [measure.surfaceArea(Float32Array.from(inside)), inside];
+    };
+    const colours = async (one, two) => {
+        for await (const { found } of measure.clearances([[one], [two]], { within: 0.0495, steps, detail: 0.05 })) return found.close;
+        return null;
+    };
+    // Two round parts, one on top of the other, whose flat sides don't line up.
+    for (const close of await colours(peg(1, { n: 24, low: 0, high: 2 }), peg(1, { n: 19, low: -2, high: 0, turn: 0.1 }))) {
+        assert.equal(area(close, -Infinity, -5e-4)[0], 0, 'nothing overlaps');
+        const [size, touching] = area(close, -5e-4, 5e-4);
+        assert.ok(size > 2.9 && size < 3.16, `they touch over ${size}`);
+        assert.ok(touching.every((v, k) => k % 3 < 2 || Math.abs(v) < 8e-4), 'the walls only touch at their feet');
+        // All else is a band on the wall, as high as the gap is.
+        const [wall] = area(close, 5e-4, Infinity);
+        near(wall, 0.049 * 2 * Math.PI, 0.03);
+    }
+    // A shaft that fills its hole, and comes out of it on both sides.
+    const [shaft] = await colours(peg(0.5, { n: 24 }), block(0.5));
+    const [, touching] = area(shaft, -5e-4, 5e-4);
+    const heights = touching.filter((_, k) => k % 3 === 2).map(Math.abs);
+    near(Math.max(...heights), 0.8, 2e-3);
+    near(measure.surfaceArea(Float32Array.from(touching)), 1.6 * Math.PI, 0.05);
+});
+
+test('a part that is a little way into another touches it only along the edges of that', async () => {
+    const steps = [-5e-4, 5e-4, 0.0095, 0.0295, 0.0495];
+    // A bar that lies in a plate, 0.002 deep, along its whole length and a bit askew.
+    const [radius, deep, length] = [0.5, 0.002, 2];
+    const [c, s] = [Math.cos(0.3), Math.sin(0.3)];
+    const lying = [-s, c, 0, 0, 0, 0, 1, 0, c, s, 0, 0, 0, 0, radius - deep, 1];
+    // How far from its middle line the plate is as near as that.
+    const out = (gap) => Math.sqrt((radius + gap) ** 2 - (radius - deep) ** 2);
+    const [inner, outer] = [out(-5e-4), out(5e-4)];
+    for (const detail of [0.05, 0.1, 0.2]) {
+        for await (const { found } of measure.clearances([[{ ...peg(radius, { n: 40 }), matrix: lying }], [box([-3, -3, -1], [3, 3, 0])]], { within: 0.0495, steps, detail })) {
+            const { points, gaps } = found.close[1];
+            const colours = { in: [], touching: [] };
+            for (let t = 0; t < gaps.length; t += 3) {
+                const gap = (gaps[t] + gaps[t + 1] + gaps[t + 2]) / 3;
+                if (gap < 5e-4) colours[gap < -5e-4 ? 'in' : 'touching'].push(...points.subarray(t * 3, t * 3 + 9));
+            }
+            const area = (corners) => measure.surfaceArea(Float32Array.from(corners));
+            near(area(colours.in), 2 * inner * length, 0.01);
+            near(area(colours.touching), 2 * (outer - inner) * length, 0.01);
+            // (Near the bar's ends, the nearest way out of it is through those.)
+            for (let k = 0; k < colours.touching.length; k += 3) {
+                const [x, y] = colours.touching.slice(k, k + 2);
+                const [across, along] = [Math.abs(c * y - s * x), Math.abs(c * x + s * y)];
+                assert.ok(along > length / 2 - 0.01 || (across > inner - 0.002 && across < outer + 0.002), `${across} from the middle at ${along}, with ${detail}`);
+            }
+        }
+    }
+});
+
+test('a countersink drawn from rim to rim is a cone, not the ball through both rims', () => {
+    // From 0.5 to 1 wide over 0.5, and a screw's head 0.01 above it all round.
+    const cone = (r0, r1, z0, z1, flip) => { const pieces = strip(ring(24, r0, z0), ring(24, r1, z1)); return flip ? back(pieces) : pieces; };
+    const sink = body([cone(0.5, 1, 0, 0.5, true), strip(ring(24, 1, 0.5), ring(24, 2, 0.5)).map((p) => [...p].reverse())]);
+    const lift = 0.01 * Math.SQRT2;
+    const head = body([cone(0.5, 1, lift, 0.5 + lift, false), [ring(24, 1, 0.5 + lift).slice(1)], [ring(24, 0.5, lift).slice(1).reverse()]]);
+    const found = measure.clearance([head], [sink]);
+    near(found.gap, 0.01, 1e-4);
 });

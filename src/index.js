@@ -32,6 +32,7 @@ import { ready } from './kernels/module.js';
 import { occtMesher } from './occt/mesher.js';
 
 export * as measure from './measure/index.js';
+export { rounded } from './core/rounded.js';
 export { newestOnly } from './core/worker-client.js';
 export { ready };
 

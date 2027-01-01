@@ -161,6 +161,20 @@ A STEP file has each part as a product, in an assembly where there are several, 
 
 STL and 3MF are the meshes as drawn, with the hair gaps between faces closed. An STL is one mesh; a 3MF has an object for each body, with its name and colours.
 
+### Drawing round faces
+
+Round faces come as the file or OpenCascade has them, with 16 to 30 flat sides a turn. That is close enough for most things, but up close a hole isn't round, and a shaft in it seems to have less room than it has, or none. `rounded(body, { off, freeform, most })` gives the same mesh with more sides where a face curves:
+
+```js
+import { rounded } from '@arcaege/unc';
+
+const mesh = rounded(body.copy?.of || body) || body;
+```
+
+Nothing in it is more than `off` centimetres off the true surface (0.001, which is 0.01 mm), unless that would take more than `most` triangles or fold a sliver beside it over. In a big design, `freeform: 0.003` lets faces that are no cylinder, cone, ball or ring be further off, which saves most of the triangles that turbine blades and the like would take. It has the same faces and edges in the same order, and the body isn't changed, so exports and measurements don't change with it. It is null for a body that is round enough, or that has no normals to go by. An STL, which has only flat faces, stays as it is. Most designs get two to three times as many triangles, at about a second for a million of them.
+
+Pass its `faceSurfaces` along when measuring gaps on it: with so many small pieces, they can't be told from the corners any more.
+
 ### Moving an assembly
 
 `design.mechanism()` gives an assembly's moving parts, or `null` when it has no joints. Components fastened together are one *cluster*.
@@ -197,7 +211,7 @@ const { gap, sides, close } = measure.clearance([peg], [plate], { within: 0.03 }
 
 `gap` is the smallest there is, and less than 0 where the parts overlap. `sides` has every side where they face each other, the tightest first: a `flat` one with the `direction` it is on (as seen from the part that is in the other, or else the first), a `round` one for a shaft in its hole, with both `diameters`, and one `curved` one for all else. Each has its `smallest` and `largest` gap and where those are. `close` is for drawing: the triangles of each part that are nearer to the other than `within`, or inside it, with the gap at each corner. Where a curve touches in a point or along a line, the triangles it goes through have a gap of 0. Without `within` it is empty, which takes much less time.
 
-With `steps`, the gaps where what is drawn of `close` changes, such as where a colour ends, it is only cut up as finely as that needs.
+With `steps`, the gaps where what is drawn of `close` changes, such as where a colour ends, it is cut along those, and only cut up as finely as that needs.
 
 `clearances` measures any two of a list of parts that come within `reach` of each other (`within`, if not given) or overlap, in workers where there are any, and gives each as it is found:
 

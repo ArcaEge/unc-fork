@@ -17,7 +17,9 @@ const GAP = 0.02;
 // shells { closed, faces }, each face { normal, loops } with loops of places in
 // `points`: the outer one first, all of them with the face on the left.
 export function facets(triangles) {
-    const { points, corners } = weld(triangles);
+    const welded = weld(triangles);
+    const { points } = welded;
+    const corners = wide(welded);
     const rings = joined(points, corners);
     const count = rings.length;
     // Which triangle has a side, each way (-1 for more than one).
@@ -126,6 +128,19 @@ export function facets(triangles) {
         else solids.push([{ ...hole, faces: hole.faces.map(({ normal, loops }) => ({ normal: scale(normal, -1), loops: loops.map((loop) => [...loop].reverse()) })) }]);
     }
     return { points, solids };
+}
+
+// The corners of the triangles that aren't just a line. One that is lies in no
+// plane that could be told, and joined() gives the triangle beside its longest
+// side the corner there is on it.
+function wide({ points, corners }) {
+    const out = [];
+    for (let k = 0; k < corners.length; k += 3) {
+        const [a, b, c] = [0, 1, 2].map((j) => points[corners[k + j]]);
+        const sides = [sub(b, a), sub(c, b), sub(a, c)];
+        if (length(cross(sides[0], sides[2])) > 1e-10 * Math.max(...sides.map((side) => dot(side, side)))) out.push(corners[k], corners[k + 1], corners[k + 2]);
+    }
+    return out;
 }
 
 const volumeOf = (members, at) => {

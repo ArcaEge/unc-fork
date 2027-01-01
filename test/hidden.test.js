@@ -47,6 +47,31 @@ test('a drawn body is never hidden too, though its exact shape came out a little
     assert.deepEqual(states.hidden(), { bodies: [], refused: [] });
 });
 
+test('a drawn body is told from a hidden one that fills the same box', async () => {
+    // One was made from a copy of the other, and has a hollow more.
+    const hollow = cube(0.5, 1);
+    const whole = cube(0, 2);
+    const last = { ...whole, triangles: Float32Array.from([...whole.triangles, ...hollow.triangles]), faceStarts: [...whole.faceStarts, ...hollow.faceStarts.map((k) => k + 12)] };
+    const finals = [{ ...whole, finished: 0 }, { ...last, finished: 1 }];
+    const records = [record(1, 0, 2), { ...record(2, 0, 2), area: 30, volume: 7 }];
+    const body = { name: 'Body2', triangles: last.triangles.slice(), area: 30, color: [1, 0, 0] };
+    // A shape of one point, which says whose it is.
+    const shape = async (number, k) => Float64Array.from([0, 1, k, 0, 0, 0, 0]);
+    const crew = (bodies) => ({ open: async () => ({ states: [1], state: async () => bodies, ahead() {}, shape }) });
+    for (const order of [[0, 1], [1, 0]]) {
+        const states = await readHistoryOf(crew(order.map((k) => finals[k])), entry, { bodies: [body] }, { records, own: true }, null, painting());
+        assert.deepEqual((await states.exact(body)).vertices, [[order.indexOf(1), 0, 0]]);
+        assert.deepEqual(states.hidden().bodies.map(({ name, faceStarts }) => [name, faceStarts.length]), [['Body1', 6]]);
+    }
+});
+
+test("a body whose shape isn't in the file has none, rather than another's", async () => {
+    const crew = { open: async () => ({ states: [1], state: async () => [{ ...cube(0, 2), finished: 0 }], ahead() {}, shape: async () => Float64Array.from([0, 0, 0, 0]) }) };
+    const exactOf = async (body) => (await readHistoryOf(crew, entry, { bodies: [body] }, { records: [record(1, 0, 2)], own: true }, null, painting())).exact(body);
+    assert.ok(await exactOf(drawn()));
+    assert.equal(await exactOf({ ...drawn(), triangles: Float32Array.from([...cube(0, 2).triangles, ...cube(0.5, 1).triangles]) }), null);
+});
+
 test('one the design knows nothing of, and far too big, is left as a name', async () => {
     const finals = [{ ...cube(0, 2), finished: 0 }, { ...cube(0, 900), finished: 1 }];
     const states = await readHistoryOf(crewOf(new Map([[1, finals]])), entry, { bodies: [drawn()] }, { records: [record(1, 0, 2)], own: true }, null, painting());

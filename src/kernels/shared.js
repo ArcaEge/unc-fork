@@ -191,6 +191,30 @@ function bodyOut(e) {
 const KINDS = [null, 'plane', 'cylinder', 'cone', 'sphere', 'torus'];
 const NONE = [0, 0, 0];
 
+// What a face is, as the nine numbers that clearance.rs reads: a kind, a point,
+// an axis or normal, and a radius or two. `m` moves it.
+function putSurface(v, at, s, m = null) {
+    const kind = Math.max(KINDS.indexOf(s?.kind), 0);
+    const p = (kind && s.point) || NONE;
+    const n = (kind && (s.normal || s.axis)) || NONE;
+    // (A size is only the same after a move that keeps sizes; one that doesn't
+    // fails the check that its corners are on it.)
+    v[at] = kind;
+    for (let k = 0; k < 3; k++) {
+        v[at + 1 + k] = m ? m[k] * p[0] + m[4 + k] * p[1] + m[8 + k] * p[2] + m[12 + k] : p[k];
+        v[at + 4 + k] = m ? m[k] * n[0] + m[4 + k] * n[1] + m[8 + k] * n[2] : n[k];
+    }
+    v[at + 7] = kind === 3 ? s.angle : kind === 5 ? s.major : s?.radius ?? 0;
+    v[at + 8] = kind === 5 ? s.minor : 0;
+}
+function surfaceAt(n, at) {
+    const kind = KINDS[n[at]];
+    return {
+        kind, point: Array.from(n.slice(at + 1, at + 4)), axis: Array.from(n.slice(at + 4, at + 7)),
+        ...(kind === 'torus' ? { major: n[at + 7], minor: n[at + 8] } : kind === 'cone' ? { angle: n[at + 7] } : { radius: n[at + 7] }),
+    };
+}
+
 // Takes in a part whose gaps are to be measured (clearance.rs): a list of
 // bodies: { triangles, matrix (4x4, by columns, or null), faceStarts,
 // faceSurfaces }. `drop()` lets it go, which has to be done.
@@ -221,19 +245,7 @@ export function clearancePart(bodies) {
         v.set(starts, at);
         at += starts.length;
         for (let f = 0; f < starts.length; f++) {
-            const s = faceSurfaces?.[f];
-            const kind = Math.max(KINDS.indexOf(s?.kind), 0);
-            const p = (kind && s.point) || NONE;
-            const n = (kind && (s.normal || s.axis)) || NONE;
-            // (A size is only the same after a move that keeps sizes; one
-            // that doesn't fails the check that its corners are on it.)
-            v[at] = kind;
-            for (let k = 0; k < 3; k++) {
-                v[at + 1 + k] = m ? m[k] * p[0] + m[4 + k] * p[1] + m[8 + k] * p[2] + m[12 + k] : p[k];
-                v[at + 4 + k] = m ? m[k] * n[0] + m[4 + k] * n[1] + m[8 + k] * n[2] : n[k];
-            }
-            v[at + 7] = kind === 3 ? s.angle : kind === 5 ? s.major : s?.radius ?? 0;
-            v[at + 8] = kind === 5 ? s.minor : 0;
+            putSurface(v, at, faceSurfaces?.[f], m);
             at += 9;
         }
     }
@@ -265,11 +277,7 @@ export function clearanceOf(one, two, { within, detail, reach, steps }) {
     const [gap, ...ends] = next(7);
     const faces = [0, 1].map(() => Array.from({ length: next(1)[0] }, () => {
         const n = next(10);
-        const kind = KINDS[n[0]];
-        return {
-            kind, point: n.slice(1, 4), axis: n.slice(4, 7), hole: n[9] < 0,
-            ...(kind === 'torus' ? { major: n[7], minor: n[8] } : kind === 'cone' ? { angle: n[7] } : { radius: n[7] }),
-        };
+        return { ...surfaceAt(n, 0), hole: n[9] < 0 };
     }));
     const looks = Float64Array.from(r.subarray(k + 1, (k += 1 + r[k] * 10)));
     let from = e.floats() >>> 2;
@@ -285,4 +293,38 @@ export function clearanceOf(one, two, { within, detail, reach, steps }) {
         return { points, gaps };
     });
     return { nearer: gap < 0 ? null : { gap, pair: [ends.slice(0, 3), ends.slice(3)] }, faces, looks, close };
+}
+
+// A body's mesh with more triangles where it curves (round.rs), or null where
+// it is round enough: `off` and `least` in centimetres, `turn` in radians, `free`
+// how many times those for freeform faces, and `most` triangles at the end. Gives { triangles, normals, colors, faceStarts,
+// faceSurfaces, edges, edgeStarts }, with the faces and edges in the order
+// they were. `faceSurfaces` has what was found of the curved ones, for the gap
+// check, which can't tell it from so many small pieces.
+export function rounder({ triangles, normals, colors, faceStarts, faceSurfaces, edges, edgeStarts }, { off, turn, least, free = 1, most }) {
+    const e = exportsOf();
+    const [lines, runs, starts] = [edges || [], (edges && edgeStarts) || [], faceStarts || []];
+    const lists = [triangles, normals, ...(colors ? [colors] : []), lines];
+    const before = 10 + starts.length * 10 + runs.length;
+    const singles = lists.reduce((sum, list) => sum + list.length, 0);
+    const from = e.scratch(before + Math.ceil(singles / 2));
+    const v = heap();
+    let at = from >>> 3;
+    for (const list of [[triangles.length, colors ? 1 : 0, starts.length, lines.length, runs.length, off, turn, least, free, most], starts, runs]) { v.set(list, at); at += list.length; }
+    for (let f = 0; f < starts.length; f++) { putSurface(v, at, faceSurfaces?.[f]); at += 9; }
+    const f = new Float32Array(e.memory.buffer, from + before * 8, singles);
+    at = 0;
+    for (const list of lists) { f.set(list, at); at += list.length; }
+    if (!e.rounder()) return null;
+    const result = new Float64Array(e.memory.buffer, e.result(), e.result_len());
+    const [corners, edged] = result;
+    at = e.floats();
+    const floats = (n) => { const out = new Float32Array(e.memory.buffer, at, n).slice(); at += 4 * n; return out; };
+    const wholes = new Uint32Array(e.memory.buffer, e.wholes(), starts.length + runs.length).slice();
+    return {
+        triangles: floats(corners), normals: floats(corners), colors: colors ? floats(corners) : undefined,
+        edges: edges ? floats(edged) : edges,
+        faceStarts: wholes.subarray(0, starts.length), edgeStarts: edgeStarts && wholes.subarray(starts.length),
+        faceSurfaces: Array.from(starts, (_, k) => (result[2 + k * 9] ? surfaceAt(result, 2 + k * 9) : faceSurfaces?.[k] || null)),
+    };
 }
