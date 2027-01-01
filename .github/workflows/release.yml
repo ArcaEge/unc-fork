@@ -1,5 +1,11 @@
 # Builds every push, and on a version tag (v0.1.1) publishes the package to npm.
 # The tests are off here, as they took too long: run them before pushing.
+#
+# cadmpeg takes an hour or two to build on one machine, so each of its modules is
+# made by a job of its own, and all of them are kept together until something they
+# are made of changes. Then only those it changes are built. (A tag finds what
+# main kept, but main can't find what a pull request did, so a pull request only
+# checks that they would compile.)
 name: Build
 
 on:
@@ -12,7 +18,79 @@ permissions:
   contents: read
 
 jobs:
+  # Which of cadmpeg's modules there are to build (scripts/build-cadmpeg.mjs).
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      modules: ${{ steps.list.outputs.modules }}
+      all: ${{ steps.list.outputs.all }}
+      kept: ${{ steps.kept.outputs.cache-matched-key }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - id: made
+        run: node scripts/build-cadmpeg.mjs --list >> "$GITHUB_OUTPUT"
+      # The same modules if they are kept, and otherwise the last ones.
+      - id: kept
+        uses: actions/cache/restore@v4
+        with:
+          path: src/kernels/cadmpeg
+          key: cadmpeg-all-${{ steps.made.outputs.all }}
+          restore-keys: cadmpeg-all-
+      - id: list
+        run: node scripts/build-cadmpeg.mjs --list >> "$GITHUB_OUTPUT"
+
+  module:
+    needs: plan
+    if: github.event_name != 'pull_request' && needs.plan.outputs.modules != '[]'
+    name: ${{ matrix.name }}
+    runs-on: ubuntu-latest
+    strategy:
+      # Where one fails, the others are still kept for the next run.
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.plan.outputs.modules) }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - id: kept
+        uses: actions/cache@v4
+        with:
+          path: src/kernels/cadmpeg/${{ matrix.name }}.*
+          key: cadmpeg-${{ matrix.name }}-${{ matrix.made }}
+      - if: steps.kept.outputs.cache-hit != 'true'
+        run: rustup toolchain install
+        working-directory: ${{ matrix.folder }}
+      - if: steps.kept.outputs.cache-hit != 'true'
+        run: node scripts/build-cadmpeg.mjs --alone ${{ matrix.name }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cadmpeg-${{ matrix.name }}
+          path: src/kernels/cadmpeg/${{ matrix.name }}.*
+          if-no-files-found: error
+
+  # What a pull request that changes some of them has in place of a package.
+  check:
+    needs: plan
+    if: github.event_name == 'pull_request' && needs.plan.outputs.modules != '[]'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: rustup toolchain install
+      - run: node scripts/build.mjs
+      - run: node scripts/build-cadmpeg.mjs --check ${{ join(fromJSON(needs.plan.outputs.modules).*.name, ' ') }}
+
   package:
+    needs: [plan, module]
+    # (A job whose needs were skipped is too, unless it says otherwise.)
+    if: ${{ !failure() && !cancelled() && (github.event_name != 'pull_request' || needs.plan.outputs.modules == '[]') }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -27,14 +105,23 @@ jobs:
         working-directory: cadmpeg-readers
       - run: rustup toolchain install
         working-directory: cadmpeg-drawings
-      # cadmpeg takes an hour or two to build, so what came of it is kept until
-      # something it is built from changes. (A tag finds what main kept.)
+      # What was kept, the modules that were built just now over it, and then all
+      # of them kept as one.
       - uses: actions/cache@v4
         with:
           path: src/kernels/cadmpeg
-          key: cadmpeg-${{ hashFiles('cadmpeg/**', 'cadmpeg-readers/**', 'cadmpeg-drawings/**', 'scripts/*cadmpeg*', 'src/kernels/cadmpeg-modules.js') }}
+          key: cadmpeg-all-${{ needs.plan.outputs.all }}
+          restore-keys: ${{ needs.plan.outputs.kept }}
+      - if: needs.plan.outputs.modules != '[]'
+        uses: actions/download-artifact@v4
+        with:
+          pattern: cadmpeg-*
+          path: src/kernels/cadmpeg
+          merge-multiple: true
       - run: npm ci
-      - run: npm run build
+      - run: node scripts/build.mjs
+      # Fails if a module is missing, so that no package goes out without it.
+      - run: node scripts/build-cadmpeg.mjs --gathered
       # - run: npm test
       # - run: cargo test --locked
       - run: npm pack
@@ -46,7 +133,7 @@ jobs:
           path: arcaege-unc-*.tgz
 
   publish:
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: ${{ !cancelled() && needs.package.result == 'success' && startsWith(github.ref, 'refs/tags/v') }}
     needs: package
     runs-on: ubuntu-latest
     permissions:
