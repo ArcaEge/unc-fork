@@ -39,13 +39,15 @@ pub struct Contents {
     bodies: Vec<(f64, Vec<f64>)>,
     /// The edges that no face has, by body.
     wires: HashMap<u64, Vec<f64>>,
+    /// How far across the bodies are that are meshed in pieces.
+    sizes: std::cell::RefCell<HashMap<usize, f64>>,
 }
 
 /// The kinds of surface a face can be measured by, as kernels/parasolid.js
 /// knows them.
 const KINDS: [&[u8]; 5] = [b"PLANE", b"CYLINDER", b"CONE", b"SPHERE", b"TORUS"];
 
-struct Ids {
+pub(crate) struct Ids {
     definition: u32,
     identifier: u32,
     string: u32,
@@ -61,7 +63,7 @@ struct Ids {
 }
 
 impl Ids {
-    fn new(n: &mut Names) -> Ids {
+    pub(crate) fn new(n: &mut Names) -> Ids {
         Ids {
             definition: n.id(b"definition"),
             identifier: n.id(b"identifier"),
@@ -112,7 +114,7 @@ pub fn contents(nodes: &Nodes, names: &mut Names) -> Contents {
             list.push(index);
         }
     }
-    Contents { tags: tags_of(&g, &own), bodies, wires }
+    Contents { tags: tags_of(&g, &own), bodies, wires, sizes: Default::default() }
 }
 
 fn tags_of(g: &Get, own: &Ids) -> HashMap<u64, Tags> {
@@ -123,33 +125,32 @@ fn tags_of(g: &Get, own: &Ids) -> HashMap<u64, Tags> {
         }
         let owner = g.num(node, own.owner).filter(|&k| unc_geometry::truthy(k));
         let title = g.at(node, own.definition).and_then(|d| g.at(d, own.identifier)).and_then(|i| i.get(own.string));
-        let (Some(owner), Some(Val::Str(title))) = (owner, title) else { continue };
-        let rank = NAMES.iter().position(|n| n == title);
-        let colour = match &title[..] {
+        let (Some(owner), Some(title)) = (owner, title.and_then(Val::text)) else { continue };
+        let rank = NAMES.iter().position(|n| *n == title);
+        let colour = match title {
             b"SDL/TYSA_COLOUR_2" => 1,
             b"SDL/TYSA_COLOUR" => 2,
             _ => 0,
         };
-        if rank.is_none() && colour == 0 && !matches!(&title[..], b"SDL/TYSA_DENSITY" | b"SDL/TYSA_TRANSLUCENCY" | b"SDL/TYSA_TRANSLUCENCY_2") {
+        if rank.is_none() && colour == 0 && !matches!(title, b"SDL/TYSA_DENSITY" | b"SDL/TYSA_TRANSLUCENCY" | b"SDL/TYSA_TRANSLUCENCY_2") {
             continue;
         }
         // Its first field that is set. (One field alone is a number, as the
         // reader has it, and so is a list of one.)
         let fields: &[f64] = match node.get(own.fields) {
-            Some(Val::Nums(v)) => v,
             Some(Val::Num(x)) => std::slice::from_ref(x),
-            _ => &[],
+            Some(value) => value.numbers().unwrap_or(&[]),
+            None => &[],
         };
         let Some(values) = fields.iter().find_map(|&k| g.node(Some(k))).and_then(|n| n.get(own.values)) else { continue };
         let numbers: &[f64] = match values {
-            Val::Nums(v) => v,
             Val::Num(x) => std::slice::from_ref(x),
-            _ => &[],
+            _ => values.numbers().unwrap_or(&[]),
         };
         let tags = out.entry(key(owner)).or_default();
         if let Some(rank) = rank {
-            let name = match values {
-                Val::Str(s) if s.iter().any(|&b| b > 32) => Name::Bytes(s.clone()),
+            let name = match values.text() {
+                Some(s) if s.iter().any(|&b| b > 32) => Name::Bytes(s.to_vec()),
                 _ if !numbers.is_empty() => Name::Wide(numbers.to_vec()),
                 _ => continue,
             };
@@ -224,29 +225,36 @@ impl Contents {
     }
 
     /// The `k`-th body: its faces meshed and its edges, with `out` taking
-    /// how many edges there are, how many numbers each has in `edges`
-    /// (line segments, in centimetres), and for each face its colour
+    /// how many edges there are, which each is and how many numbers it has in
+    /// `edges` (line segments, in centimetres), and for each face its colour
     /// (or -1 three times) and surface (a kind and 8 numbers, in centimetres).
-    pub fn body(&self, nodes: &Nodes, names: &mut Names, k: usize, edges: &mut Vec<f32>, out: &mut Vec<f64>) -> Option<BodyMesh> {
+    /// Or only those of its faces that are in `piece`, with the edges round
+    /// them: a body of tens of thousands is shared out among workers.
+    #[allow(clippy::too_many_arguments)]
+    pub fn body(&self, nodes: &Nodes, names: &mut Names, k: usize, piece: Option<std::ops::Range<usize>>, edges: &mut Vec<f32>, out: &mut Vec<f64>) -> Option<BodyMesh> {
         let g = Get { nodes, f: F::new(names), fine: false };
         let (body, faces) = self.bodies.get(k)?;
-        let (made, mut runs) = mesh_faces(&g, *body, faces);
-        for &index in self.wires.get(&key(*body)).into_iter().flatten() {
+        let some = match &piece {
+            Some(range) => faces.get(range.start..range.end.min(faces.len()))?,
+            None => faces,
+        };
+        let (made, mut runs) = mesh_faces(&g, *body, some);
+        // (Edges with no face go with the first.)
+        for &index in self.wires.get(&key(*body)).filter(|_| piece.as_ref().is_none_or(|range| range.start == 0)).into_iter().flatten() {
             let run = edge_run(&g, g.node(Some(index))).ok().flatten();
             runs.push((index, run.map(|r| r.points).unwrap_or_default()));
         }
         runs.retain(|(_, points)| points.len() > 1 && points.iter().flatten().all(|v| v.is_finite()));
-        let mut box_ = [[f64::INFINITY; 3], [f64::NEG_INFINITY; 3]];
-        for p in runs.iter().flat_map(|(_, points)| points) {
-            for k in 0..3 {
-                box_ = [with(box_[0], k, jmin(box_[0][k], p[k])), with(box_[1], k, jmax(box_[1][k], p[k]))];
-            }
-        }
-        let off = length3(sub3(box_[1], box_[0])) * 5e-5;
+        // The same for every piece, so that it doesn't show where one ends.
+        let size = match piece {
+            Some(_) => *self.sizes.borrow_mut().entry(k).or_insert_with(|| size_of(faces.iter().flat_map(|&face| corners(&g, face)))),
+            None => size_of(runs.iter().flat_map(|(_, points)| points.iter().copied())),
+        };
+        let off = size * 5e-5;
         out.push(runs.len() as f64);
-        for (_, points) in &runs {
+        for (index, points) in &runs {
             let points = &thinned(points, off);
-            out.push((points.len() - 1) as f64 * 6.0);
+            out.extend([*index, (points.len() - 1) as f64 * 6.0]);
             for pair in points.windows(2) {
                 edges.extend(pair.iter().flatten().map(|v| (v * CM) as f32));
             }
@@ -260,9 +268,27 @@ impl Contents {
     }
 }
 
-fn with(mut v: V3, k: usize, value: f64) -> V3 {
-    v[k] = value;
-    v
+/// From one corner of the box round some points to the other.
+fn size_of(points: impl Iterator<Item = V3>) -> f64 {
+    let (mut lo, mut hi) = ([f64::INFINITY; 3], [f64::NEG_INFINITY; 3]);
+    for p in points {
+        for k in 0..3 {
+            (lo[k], hi[k]) = (jmin(lo[k], p[k]), jmax(hi[k], p[k]));
+        }
+    }
+    length3(sub3(hi, lo))
+}
+
+/// Where the edges round a face meet.
+fn corners(g: &Get, face: f64) -> Vec<V3> {
+    let mut out = Vec::new();
+    if let Some(face) = g.node(Some(face)) {
+        face_loops(g, face, false, &mut |edge| {
+            out.extend(g.node(Some(edge)).into_iter().flat_map(|e| edge_ends(g, e)).filter_map(|v| point_of(g, v)).filter(|p| p.iter().all(|x| x.is_finite())));
+            0
+        });
+    }
+    out
 }
 
 /// The points of a run that it takes to stay within `off` of all of it. The

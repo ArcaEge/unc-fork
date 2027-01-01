@@ -64,6 +64,8 @@ The *step* for a radius r is 2 · acos(1 − 0.004 / r), which keeps the chord w
 
 Counting how far the **control points** turn, rather than samples of the curve, matters for threads. Sixteen samples of a helix, one a turn, make it look straight.
 
+At least 16 is far too many for an edge of a knurl, which has tens of thousands of them, each a fraction of a millimetre long: one such part took 30 million points, and more than 4 GB. So where a B-spline's or an intersection's points are less than 0.05 mm apart (Parasolid), only those are kept that it takes to stay within 0.01 mm of them all and within a 2000th of each piece's length. Less strict than that, the knurl's narrow faces lose some of their area.
+
 The first and the last point of an edge are its vertices, not the curve's own ends.
 
 ## Surfaces

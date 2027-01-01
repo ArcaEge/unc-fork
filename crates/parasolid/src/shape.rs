@@ -541,9 +541,9 @@ mod tests {
 
     impl Made {
         fn put(&mut self, k: f64, kind: &str, fields: &[(&str, Val)]) {
-            let mut node = Node { fields: Vec::new() };
+            let mut node = Node::default();
             let own = names_type(&mut self.names);
-            node.set(own, Val::Str(kind.as_bytes().to_vec()));
+            node.set(own, Val::Str(kind.as_bytes().into()));
             for (name, value) in fields {
                 node.set(self.names.id(name.as_bytes()), value.clone());
             }
@@ -552,13 +552,13 @@ mod tests {
     }
 
     fn text(s: &str) -> Val {
-        Val::Str(s.as_bytes().to_vec())
+        Val::Str(s.as_bytes().into())
     }
     fn at(k: f64) -> Val {
         Val::Num(k)
     }
     fn place(p: V3) -> Val {
-        Val::Nums(p.to_vec())
+        Val::Nums(p.into())
     }
 
     /// A rod of radius 1 cm and length 2 cm, in metres: two caps and a side,
@@ -659,7 +659,7 @@ mod tests {
         // A ring whose chart stops 20 millionths of a metre short of closing.
         let mut m = Made { names: new_names(), nodes: Nodes { order: Vec::new(), at: HashMap::new() } };
         let on = |t: f64| [0.01 * t.cos(), 0.01 * t.sin(), 0.0];
-        let points = (0..=40).map(|k| Val::Nums(on(0.001 + (TWO_PI - 0.002) * k as f64 / 40.0).to_vec())).collect();
+        let points = (0..=40).map(|k| Val::Vector(on(0.001 + (TWO_PI - 0.002) * k as f64 / 40.0))).collect();
         m.put(1.0, "CHART", &[("hvec", Val::List(points))]);
         m.put(2.0, "INTERSECTION", &[("sense", text("+")), ("chart", at(1.0))]);
         let g = Get { nodes: &m.nodes, f: F::new(&mut m.names), fine: true };

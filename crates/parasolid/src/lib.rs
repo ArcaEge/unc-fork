@@ -87,32 +87,57 @@ type R<T> = Result<T, Thrown>;
 
 // ---------- values and nodes ----------
 
-/// A field's value, as the JavaScript reader made it: a number, a string
-/// of characters (bytes), an array of numbers (a vector, or an array of
-/// scalars), or an array of those.
+/// A field's value: a number, a string of characters (bytes) or only one, a
+/// vector or an array of numbers, or an array of those. A big file has tens of
+/// millions, so the common ones are kept without anything allocated for them.
 #[derive(Clone, Debug)]
 pub enum Val {
     Num(f64),
-    Str(Vec<u8>),
-    Nums(Vec<f64>),
-    List(Vec<Val>),
+    Letter(u8),
+    Str(Rc<[u8]>),
+    Vector(V3),
+    Nums(Box<[f64]>),
+    List(Box<[Val]>),
 }
 
-/// A node: its type's name (which a field called "type" overwrites, as in
-/// the JavaScript object) and its fields by name.
-#[derive(Clone, Debug)]
+impl Val {
+    /// The bytes of a string.
+    fn text(&self) -> Option<&[u8]> {
+        match self {
+            Val::Letter(b) => Some(std::slice::from_ref(b)),
+            Val::Str(s) => Some(s),
+            _ => None,
+        }
+    }
+    /// A vector's or an array's numbers.
+    fn numbers(&self) -> Option<&[f64]> {
+        match self {
+            Val::Vector(v) => Some(v),
+            Val::Nums(v) => Some(v),
+            _ => None,
+        }
+    }
+}
+
+/// A node: its fields by name, the first being its type's. Nodes of a type
+/// share the names.
+#[derive(Clone, Debug, Default)]
 pub struct Node {
-    pub fields: Vec<(u32, Val)>,
+    names: Rc<Vec<u32>>,
+    values: Vec<Val>,
 }
 
 impl Node {
     fn get(&self, name: u32) -> Option<&Val> {
-        self.fields.iter().find(|(k, _)| *k == name).map(|(_, v)| v)
+        self.names.iter().position(|k| *k == name).map(|k| &self.values[k])
     }
     fn set(&mut self, name: u32, value: Val) {
-        match self.fields.iter_mut().find(|(k, _)| *k == name) {
-            Some(slot) => slot.1 = value,
-            None => self.fields.push((name, value)),
+        match self.names.iter().position(|k| *k == name) {
+            Some(k) => self.values[k] = value,
+            None => {
+                Rc::make_mut(&mut self.names).push(name);
+                self.values.push(value);
+            }
         }
     }
 }
@@ -152,6 +177,35 @@ struct Layout {
     name: u32,
     variable: bool,
     fields: Vec<Field>,
+}
+
+/// A layout as nodes are read by it.
+struct Plan {
+    layout: Layout,
+    /// The type's name, as each node has it.
+    kind: Val,
+    /// What its nodes' values are called, and which of those each field is:
+    /// one that has another's name takes its place, and one that nothing here
+    /// reads (half of them) is none.
+    names: Rc<Vec<u32>>,
+    places: Vec<Option<usize>>,
+}
+
+impl Plan {
+    fn new(layout: Layout, type_field: u32, names: &Names) -> Plan {
+        let mut read = new_names();
+        F::new(&mut read);
+        file::Ids::new(&mut read);
+        let mut all = vec![type_field];
+        let places = layout.fields.iter().map(|field| {
+            read.table.get(&names.list[field.name as usize])?;
+            Some(all.iter().position(|k| *k == field.name).unwrap_or_else(|| {
+                all.push(field.name);
+                all.len() - 1
+            }))
+        });
+        Plan { places: places.collect(), kind: Val::Str(names.list[layout.name as usize][..].into()), names: Rc::new(all), layout }
+    }
 }
 
 /// The base schema's types (BASE_SCHEMA), from its text: one type a line,
@@ -206,7 +260,7 @@ const NULL_REAL: f64 = -31415800000000.0;
 struct Reader<'a> {
     bytes: &'a [u8],
     at: usize,
-    layouts: HashMap<i64, Layout>,
+    layouts: HashMap<i64, Rc<Plan>>,
     tagged: bool,
     form: Form,
     /// Whether each type's first node says how its fields differ from the
@@ -296,14 +350,14 @@ impl<'a> Reader<'a> {
     }
     /// Some reals that make up one value. As text, one that isn't set (a
     /// vector or an interval) is a single "?".
-    fn reals(&mut self, n: usize) -> R<Vec<f64>> {
+    fn reals<const N: usize>(&mut self) -> R<[f64; N]> {
         let first = self.at;
-        let mut out = vec![self.f64()?];
+        let mut out = [self.f64()?; N];
         if self.form == Form::Text && self.bytes[first..self.at].ends_with(b"?") {
-            return Ok(vec![NULL_REAL; n]);
+            return Ok([NULL_REAL; N]);
         }
-        while out.len() < n {
-            out.push(self.f64()?);
+        for x in &mut out[1..] {
+            *x = self.f64()?;
         }
         Ok(out)
     }
@@ -425,35 +479,54 @@ impl<'a> Reader<'a> {
             }
             b'u' => Val::Num(self.small()?),
             b'l' => Val::Num(self.logical()?),
-            b'c' => Val::Str(vec![self.u8()?]),
+            b'c' => Val::Letter(self.u8()?),
             b'n' | b'w' => Val::Num(self.i16()? as f64),
             b'd' | b't' => Val::Num(self.i32()? as f64),
             b'f' => Val::Num(self.f64()?),
             b'h' => {
                 // Inside the changes an intersection's points carry eleven
                 // values: the position comes first.
-                let p = self.reals(3)?;
+                let p = self.reals()?;
                 if self.tagged {
                     for _ in 0..8 {
                         self.f64()?;
                     }
                 }
-                Val::Nums(p)
+                Val::Vector(p)
             }
-            b'v' => Val::Nums(self.reals(3)?),
-            b'b' => Val::Nums(self.reals(6)?),
-            b'i' => Val::Nums(self.reals(2)?),
-            _ => Val::Nums(Vec::new()),
+            b'v' => Val::Vector(self.reals()?),
+            b'b' => Val::Nums(self.reals::<6>()?.into()),
+            b'i' => Val::Nums(self.reals::<2>()?.into()),
+            _ => Val::Nums([].into()),
         })
     }
 
-    fn layout_of(&mut self, kind: i64, schema: &Schema, names: &mut Names) -> R<Layout> {
-        if let Some(l) = self.layouts.get(&kind) {
-            return Ok(l.clone());
+    fn plan_of(&mut self, kind: i64, schema: &Schema, names: &mut Names, type_field: u32) -> R<Rc<Plan>> {
+        if let Some(plan) = self.layouts.get(&kind) {
+            return Ok(plan.clone());
         }
-        let l = self.layout(kind, schema, names)?;
-        self.layouts.insert(kind, l.clone());
-        Ok(l)
+        let layout = self.layout(kind, schema, names)?;
+        let plan = Rc::new(Plan::new(layout, type_field, names));
+        self.layouts.insert(kind, plan.clone());
+        Ok(plan)
+    }
+
+    /// Several of a field's values: as numbers, where each is one.
+    fn many(&mut self, kind: u8, n: usize) -> R<Val> {
+        if matches!(kind, b'p' | b'u' | b'l' | b'n' | b'w' | b'd' | b't' | b'f') || n == 0 {
+            let mut out = Vec::new();
+            for _ in 0..n {
+                if let Val::Num(x) = self.one(kind)? {
+                    out.push(x);
+                }
+            }
+            return Ok(Val::Nums(out.into()));
+        }
+        let mut out = Vec::new();
+        for _ in 0..n {
+            out.push(self.one(kind)?);
+        }
+        Ok(Val::List(out.into()))
     }
 
     /// One node, or None at the 0001 0001 that ends a run of nodes.
@@ -463,14 +536,15 @@ impl<'a> Reader<'a> {
             self.index()?;
             return Ok(None);
         }
-        let layout = self.layout_of(kind, schema, names)?;
-        let count = if layout.variable { self.i32()? as i64 } else { 1 };
+        let plan = self.plan_of(kind, schema, names, type_field)?;
+        let count = if plan.layout.variable { self.i32()? as i64 } else { 1 };
         if count < 0 || count > self.bytes.len() as i64 {
             return Err(Thrown("the Parasolid data is damaged"));
         }
         let index = self.index()?;
-        let mut node = Node { fields: vec![(type_field, Val::Str(names.list[layout.name as usize].clone()))] };
-        for field in &layout.fields {
+        let mut values = Vec::with_capacity(plan.names.len());
+        values.push(plan.kind.clone());
+        for (field, &place) in plan.layout.fields.iter().zip(&plan.places) {
             let n = if field.n == 0.0 { count as f64 } else { field.n };
             if n > self.bytes.len() as f64 {
                 return Err(Thrown("the Parasolid data is damaged"));
@@ -478,26 +552,20 @@ impl<'a> Reader<'a> {
             let value = if field.n == 1.0 {
                 self.one(field.kind)?
             } else if field.kind == b'c' {
-                Val::Str(self.chars(n as i64)?)
+                Val::Str(self.chars(n as i64)?.into())
             } else {
-                let mut values = Vec::new();
-                let mut j = 0.0;
-                while j < n {
-                    values.push(self.one(field.kind)?);
-                    j += 1.0;
-                }
-                if values.iter().all(|v| matches!(v, Val::Num(_))) {
-                    Val::Nums(values.iter().map(|v| if let Val::Num(x) = v { *x } else { 0.0 }).collect())
-                } else {
-                    Val::List(values)
-                }
+                self.many(field.kind, n.ceil() as usize)?
             };
-            node.set(field.name, value);
+            match place {
+                Some(k) if k < values.len() => values[k] = value,
+                Some(_) => values.push(value),
+                None => {}
+            }
         }
         for _ in 0..self.user {
             self.i32()?;
         }
-        Ok(Some((index, node)))
+        Ok(Some((index, Node { names: plan.names.clone(), values })))
     }
 }
 
@@ -574,9 +642,10 @@ fn read_deltas(bytes: &[u8], schema: &Schema, names: &mut Names, type_field: u32
             r.index()?;
             break;
         }
-        let layout = r.layout_of(kind, schema, names)?;
+        let plan = r.plan_of(kind, schema, names, type_field)?;
+        let layout = &plan.layout;
         let index = r.index()?;
-        let mut node = Node { fields: Vec::new() };
+        let mut node = Node::default();
         for field in &layout.fields {
             let v = r.one(field.kind)?;
             node.set(field.name, v);
@@ -676,11 +745,11 @@ pub fn unicode_values(nodes: &Nodes, names: &mut Names) -> Vec<Vec<f64>> {
     let values = names.id(b"values");
     let mut out = Vec::new();
     for (_, node) in nodes.iter() {
-        if !matches!(node.get(kind), Some(Val::Str(s)) if s == b"UNICODE_VALUES") {
+        if node.get(kind).and_then(Val::text) != Some(b"UNICODE_VALUES") {
             continue;
         }
-        if let Some(Val::Nums(v)) = node.get(values) {
-            out.push(v.clone());
+        if let Some(v) = node.get(values).and_then(Val::numbers) {
+            out.push(v.to_vec());
         }
     }
     out
@@ -871,20 +940,14 @@ impl<'a> Get<'a> {
     }
     /// A vector field ([x, y, z]).
     fn v3(&self, n: &Node, field: u32) -> Option<V3> {
-        match n.get(field)? {
-            Val::Nums(v) => Some(v3_of(v)),
-            _ => None,
-        }
+        n.get(field)?.numbers().map(v3_of)
     }
     fn nums<'b>(&self, n: &'b Node, field: u32) -> Option<&'b [f64]> {
-        match n.get(field)? {
-            Val::Nums(v) => Some(&v[..]),
-            _ => None,
-        }
+        n.get(field)?.numbers()
     }
     /// `node.field === 'x'`.
     fn is(&self, n: &Node, field: u32, s: &[u8]) -> bool {
-        matches!(n.get(field), Some(Val::Str(v)) if v == s)
+        n.get(field).and_then(Val::text) == Some(s)
     }
     fn kind(&self, n: &Node, s: &[u8]) -> bool {
         self.is(n, self.f.kind, s)
@@ -894,8 +957,7 @@ impl<'a> Get<'a> {
         match n.get(field) {
             None => false,
             Some(Val::Num(x)) => unc_geometry::truthy(*x),
-            Some(Val::Str(s)) => !s.is_empty(),
-            Some(_) => true,
+            Some(value) => value.text().is_none_or(|s| !s.is_empty()),
         }
     }
 }
@@ -962,7 +1024,46 @@ fn nurbs_of(g: &Get, nurbs: Option<&Node>) -> Option<Nurbs> {
     Some(Nurbs { degree, knots, points })
 }
 
-/// deBoor on homogeneous points, any dimension.
+/// The highest degree that `spot` takes: programs rarely go past 5.
+const STEEPEST: usize = 7;
+
+/// de Boor's steps over whole numbers and with nothing allocated, as an edge
+/// takes a thousand of them: what `de_boor` works out, for knots and points that
+/// are as they should be. `row` gives a point's coordinates times its weight,
+/// with the weight last, and `rising` says that the knots never fall, so that
+/// the span among them is found by halves. None for what is left to `de_boor`.
+fn spot<const N: usize>(degree: f64, knots: &[f64], rising: bool, count: usize, t: f64, row: impl Fn(usize) -> [f64; N]) -> Option<[f64; N]> {
+    let whole = degree as usize;
+    if !(degree >= 0.0 && degree.fract() == 0.0) || whole > STEEPEST || knots.len() != count + whole + 1 || count < whole + 1 {
+        return None;
+    }
+    let t = jmin(knots[count], jmax(knots[whole], t));
+    let inner = &knots[whole + 1..count];
+    let span = whole + if rising { inner.partition_point(|&k| t >= k) } else { inner.iter().take_while(|&&k| t >= k).count() };
+    let first = span - whole;
+    let mut d = [[0.0; N]; STEEPEST + 1];
+    for (j, slot) in d[..=whole].iter_mut().enumerate() {
+        *slot = row(first + j);
+    }
+    for r in 1..=whole {
+        for j in (r..=whole).rev() {
+            let i = first + j;
+            let den = knots[i + whole - r + 1] - knots[i];
+            let a = if unc_geometry::truthy(den) { (t - knots[i]) / den } else { 0.0 };
+            for m in 0..N {
+                d[j][m] = (1.0 - a) * d[j - 1][m] + a * d[j][m];
+            }
+        }
+    }
+    let mut out = d[whole];
+    let w = unc_geometry::or(out[N - 1], 1.0);
+    for x in &mut out[..N - 1] {
+        *x /= w;
+    }
+    Some(out)
+}
+
+/// deBoor on homogeneous points, any dimension, as the JavaScript had it.
 fn de_boor(degree: f64, knots: &[f64], points: &[(Vec<f64>, f64)], t: f64) -> R<Vec<f64>> {
     let k = |i: f64| -> f64 {
         if i >= 0.0 && i.fract() == 0.0 && (i as usize) < knots.len() {
@@ -1034,13 +1135,34 @@ fn near(degree: f64, knots: &[f64], count: usize, t: f64) -> (std::ops::Range<us
 /// splineCurveOf.
 struct SplineCurve {
     n: Nurbs,
+    /// How many coordinates its points have, or 0 if they differ in it.
+    wide: usize,
+    rising: bool,
     lo: f64,
     hi: f64,
 }
 
 impl SplineCurve {
-    fn at(&self, t: f64) -> R<Vec<f64>> {
-        de_boor(self.n.degree, &self.n.knots, &self.n.points, t)
+    /// Its point at `t`; of a curve in a surface's parameters, the first two.
+    fn at(&self, t: f64) -> R<V3> {
+        let Nurbs { degree, knots, points } = &self.n;
+        let found = match self.wide {
+            3 => spot(*degree, knots, self.rising, points.len(), t, |k| {
+                let (p, w) = &points[k];
+                [p[0] * w, p[1] * w, p[2] * w, *w]
+            })
+            .map(|[x, y, z, _]| [x, y, z]),
+            2 => spot(*degree, knots, self.rising, points.len(), t, |k| {
+                let (p, w) = &points[k];
+                [p[0] * w, p[1] * w, *w]
+            })
+            .map(|[u, v, _]| [u, v, f64::NAN]),
+            _ => None,
+        };
+        match found {
+            Some(p) => Ok(p),
+            None => de_boor(*degree, knots, points, t).map(|p| v3_of(&p)),
+        }
     }
     fn count(&self) -> usize {
         self.n.points.len()
@@ -1063,7 +1185,10 @@ fn spline_curve_of(g: &Get, curve: &Node) -> Option<SplineCurve> {
     let idx = |i: f64| if i >= 0.0 && (i as usize) < n.knots.len() { n.knots[i as usize] } else { f64::NAN };
     let lo = idx(n.degree);
     let hi = idx(n.knots.len() as f64 - n.degree - 1.0);
-    Some(SplineCurve { n, lo, hi })
+    let wide = n.points[0].0.len();
+    let wide = if n.points.iter().all(|(p, _)| p.len() == wide) { wide } else { 0 };
+    let rising = n.knots.windows(2).all(|k| k[0] <= k[1]);
+    Some(SplineCurve { n, wide, rising, lo, hi })
 }
 
 fn v3_of(v: &[f64]) -> V3 {
@@ -1082,18 +1207,38 @@ struct SplineSurf {
 }
 
 impl SplineSurf {
-    fn at(&self, u: f64, v: f64) -> R<Vec<f64>> {
+    fn at(&self, u: f64, v: f64) -> R<V3> {
         // Each row along v, then down the column of results along u: only of
         // the points that bear on this place.
         let (rows, ku, u) = near(self.du, &self.ku, self.rows.len(), u);
         let (across, kv, v) = near(self.dv, &self.kv, self.rows.first().map_or(0, |r| r.len()), v);
+        if let Some(p) = self.spot(rows.clone(), ku, u, across.clone(), kv, v) {
+            return Ok(p);
+        }
         let mut column = Vec::new();
         for row in &self.rows[rows] {
             let points: Vec<(Vec<f64>, f64)> = row[across.clone()].iter().map(|(p, w)| (vec![p[0] * w, p[1] * w, p[2] * w, *w], 1.0)).collect();
             let hom = de_boor(self.dv, kv, &points, v)?;
             column.push((hom[..3].iter().map(|c| c / hom[3]).collect::<Vec<f64>>(), hom[3]));
         }
-        de_boor(self.du, ku, &column, u)
+        de_boor(self.du, ku, &column, u).map(|p| v3_of(&p))
+    }
+
+    /// The same, for a spline that is as it should be.
+    fn spot(&self, rows: std::ops::Range<usize>, ku: &[f64], u: f64, across: std::ops::Range<usize>, kv: &[f64], v: f64) -> Option<V3> {
+        let mut column = [[0.0; 4]; STEEPEST + 1];
+        if rows.len() > column.len() {
+            return None;
+        }
+        for (row, slot) in self.rows[rows.clone()].iter().zip(&mut column) {
+            let points = row.get(across.clone())?;
+            let [x, y, z, w, _] = spot(self.dv, kv, false, points.len(), v, |k| {
+                let (p, w) = points[k];
+                [p[0] * w, p[1] * w, p[2] * w, w, 1.0]
+            })?;
+            *slot = [x / w * w, y / w * w, z / w * w, w];
+        }
+        spot(self.du, ku, false, rows.len(), u, |k| column[k]).map(|[x, y, z, _]| [x, y, z])
     }
 }
 
@@ -1171,10 +1316,10 @@ impl CurveAt {
         Ok(match self {
             CurveAt::Line { pvec, direction } => add3(*pvec, scale3(*direction, t)),
             CurveAt::Conic { centre, x, y, a, b } => unsafe { add3(*centre, add3(scale3(*x, a * cos(t)), scale3(*y, b * sin(t)))) },
-            CurveAt::Spline(s) => v3_of(&s.at(t)?),
+            CurveAt::Spline(s) => s.at(t)?,
             CurveAt::On { surface, flat } => {
                 let uv = flat.at(t)?;
-                surface.at(uv.first().copied().unwrap_or(f64::NAN), uv.get(1).copied().unwrap_or(f64::NAN))?
+                surface.at(uv[0], uv[1])?
             }
         })
     }
@@ -1241,7 +1386,7 @@ impl SurfAt {
                     let r = major + minor * cos(v);
                     add3(*centre, add3(scale3(*axis, minor * sin(v)), add3(scale3(*x, r * cos(u)), scale3(*y, r * sin(u)))))
                 }
-                SurfAt::Spline(s) => v3_of(&s.at(u, v)?),
+                SurfAt::Spline(s) => s.at(u, v)?,
                 SurfAt::Swept { section, along } => add3(section.at(u)?, scale3(*along, v)),
                 SurfAt::Spun { profile, base, axis } => {
                     let q = sub3(profile.at(u)?, *base);
@@ -1472,7 +1617,7 @@ fn curve_run(g: &Get, curve: Option<&Node>, start: Option<V3>, end: Option<V3>, 
     }
     if g.kind(curve, b"B_CURVE") {
         let Some(spline) = spline_curve_of(g, curve) else { return Ok(None) };
-        let at = |t: f64| spline.at(t).map(|p| v3_of(&p));
+        let at = |t: f64| spline.at(t);
         let (points, _, [from, to]) = parametric_run(spline.lo, spline.hi, &at, start, end, sense, spline.pieces())?;
         return Ok(Some(Run { points, along: Along::Spline { spline, from, to } }));
     }
@@ -1554,7 +1699,7 @@ fn curve_run(g: &Get, curve: Option<&Node>, start: Option<V3>, end: Option<V3>, 
         let run = |on: &SurfAt| -> R<(Vec<V3>, f64)> {
             let at = |t: f64| -> R<V3> {
                 let uv = spline.at(t)?;
-                on.at(uv.first().copied().unwrap_or(f64::NAN), uv.get(1).copied().unwrap_or(f64::NAN))
+                on.at(uv[0], uv[1])
             };
             let least = jmin(512.0, jmax(16.0, (spline.count() * 6) as f64));
             let samples = jmin(4096.0, jmax(least, on.samples(&spline).ceil())) as usize;
@@ -1590,7 +1735,7 @@ fn meets(a: V3, b: V3) -> bool {
 /// between its ends however far it bends.
 fn chart_of(g: &Get, curve: &Node) -> Option<Vec<V3>> {
     let Val::List(list) = g.at(curve, g.f.chart)?.get(g.f.hvec)? else { return None };
-    Some(list.iter().map(|v| if let Val::Nums(p) = v { v3_of(p) } else { [f64::NAN; 3] }).collect())
+    Some(list.iter().map(|v| v.numbers().map_or([f64::NAN; 3], v3_of)).collect())
 }
 
 /// How far a point is from a surface, for those with a formula for it.
@@ -1994,7 +2139,7 @@ fn offset_plain(g: &Get, surface: &Node, under: &Node) -> R<Option<Node>> {
     Ok(Some(if g.kind(under, b"PLANE") {
         let pvec = g.v3(under, f.pvec).ok_or(Thrown("undefined"))?;
         let normal = g.v3(under, f.normal).ok_or(Thrown("undefined"))?;
-        with(under, f.pvec, Val::Nums(add3(pvec, scale3(unit3(normal), d)).to_vec()))
+        with(under, f.pvec, Val::Vector(add3(pvec, scale3(unit3(normal), d))))
     } else if g.kind(under, b"CYLINDER") || g.kind(under, b"SPHERE") {
         with(under, f.radius, Val::Num(num(f.radius) + d))
     } else if g.kind(under, b"TORUS") {
@@ -2039,7 +2184,7 @@ fn whole_curve(g: &Get, curve: Option<&Node>) -> R<Option<Vec<V3>>> {
         let n = jmin(4096.0, jmax(32.0, (s.count() * 8) as f64)) as usize;
         let mut out = Vec::with_capacity(n + 1);
         for k in 0..=n {
-            out.push(v3_of(&s.at(s.lo + ((s.hi - s.lo) * k as f64) / n as f64)?));
+            out.push(s.at(s.lo + ((s.hi - s.lo) * k as f64) / n as f64)?);
         }
         return Ok(Some(out));
     }
@@ -2356,6 +2501,61 @@ fn faces_by_body(g: &Get) -> Vec<(f64, Vec<f64>)> {
     out
 }
 
+/// How far what is drawn of an edge can be from the points there are of it, in
+/// metres, and as a share of the piece that stands in for them: next to nothing,
+/// as a knurl's faces are so narrow that more would show in their area.
+const OFF: f64 = 1e-5;
+const OFF_SHARE: f64 = 0.0005;
+/// How close together an edge's points are, in metres, for some to be left out.
+const CLOSE: f64 = 5e-5;
+
+/// The points of an edge that its faces are meshed with. Lines and arcs have as
+/// many as they take already, while a spline has some for each of its control
+/// points and an intersection all that Parasolid kept, however short or straight
+/// it is: hundreds on each side of a knurl's every tooth, where a few do. (Where
+/// they aren't so close, as on most parts, leaving some out would save little.)
+fn drawn(run: Run) -> Vec<V3> {
+    let long: f64 = run.points.windows(2).map(|two| distance3(two[0], two[1])).sum();
+    if matches!(run.along, Along::Spline { .. } | Along::Points) && long < CLOSE * run.points.len() as f64 {
+        needed(run.points, OFF, OFF_SHARE)
+    } else {
+        run.points
+    }
+}
+
+/// Those of a run's points that it takes to stay within `off` of them all, and
+/// within `share` of each piece's length: the one that is farthest from the
+/// straight line between two that are kept is kept as well, until none is too
+/// far. Both ends are, so that runs still meet where they did.
+fn needed(points: Vec<V3>, off: f64, share: f64) -> Vec<V3> {
+    if points.len() < 3 {
+        return points;
+    }
+    let mut keep = vec![false; points.len()];
+    keep[0] = true;
+    keep[points.len() - 1] = true;
+    let mut left = vec![(0, points.len() - 1)];
+    while let Some((from, to)) = left.pop() {
+        let along = sub3(points[to], points[from]);
+        let long = length3(along);
+        let (mut most, mut at) = (-1.0, from);
+        for (k, &p) in points.iter().enumerate().take(to).skip(from + 1) {
+            let q = sub3(p, points[from]);
+            let part = if long > 0.0 { jmax(0.0, jmin(1.0, dot3(q, along) / (long * long))) } else { 0.0 };
+            let miss = length3(sub3(q, scale3(along, part)));
+            if miss > most {
+                (most, at) = (miss, k);
+            }
+        }
+        if at > from && most > jmin(off, long * share) {
+            keep[at] = true;
+            left.extend([(from, at), (at, to)]);
+        }
+    }
+    // (Copied out, as collecting a vector's own items keeps all its room.)
+    (0..points.len()).filter(|&k| keep[k]).map(|k| points[k]).collect()
+}
+
 /// One body's faces meshed, and its edges' nodes with the points along each,
 /// in metres.
 fn mesh_faces(g: &Get, body: f64, nodes: &[f64]) -> (BodyMesh, Vec<(f64, Vec<V3>)>) {
@@ -2369,7 +2569,7 @@ fn mesh_faces(g: &Get, body: f64, nodes: &[f64]) -> (BodyMesh, Vec<(f64, Vec<V3>
         let loops = face_loops(g, face, reversed, &mut |e| {
             *edge_at.entry(key(e)).or_insert_with(|| {
                 let run = edge_run(g, g.node(Some(e))).ok().flatten();
-                edges.push(Edge::Points(run.map(|run| run.points).unwrap_or_default()));
+                edges.push(Edge::Points(run.map(drawn).unwrap_or_default()));
                 edge_nodes.push(e);
                 edges.len() - 1
             })
@@ -2384,7 +2584,12 @@ fn mesh_faces(g: &Get, body: f64, nodes: &[f64]) -> (BodyMesh, Vec<(f64, Vec<V3>
             // loops of a vertex each.
             FaceSurface::Make(m) => match surface.filter(|_| loops.iter().all(Vec::is_empty)).and_then(|s| spun_whole(g, s)) {
                 Some(d) => (Some(d), None),
-                None => (None, Some(m)),
+                // (A surface takes some 30 KB to find points on, so each is
+                // forgotten before the next is made.)
+                None => (None, Some(Box::new(move |loops: &[Vec<V3>]| {
+                    forget_surfaces();
+                    m(loops)
+                }) as Box<dyn Fn(&[Vec<V3>]) -> Option<Face>>)),
             },
         };
         faces.push(PartFace { id: faces.len(), loops, surface: desc, spline: None, box_: None, area: f64::NAN, outside: if inward { -1.0 } else { 1.0 }, make, finished: None });
@@ -2400,4 +2605,58 @@ fn mesh_faces(g: &Get, body: f64, nodes: &[f64]) -> (BodyMesh, Vec<(f64, Vec<V3>
 pub fn mesh_bodies(nodes: &Nodes, names: &mut Names) -> R<Vec<BodyMesh>> {
     let g = Get { nodes, f: F::new(names), fine: false };
     Ok(faces_by_body(&g).into_iter().map(|(body, faces)| mesh_faces(&g, body, &faces).0).collect())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// How far the furthest of `points` is from the line through `kept`.
+    fn worst(points: &[V3], kept: &[V3]) -> f64 {
+        let miss = |p: V3| {
+            let to_piece = |two: &[V3]| {
+                let along = sub3(two[1], two[0]);
+                let part = (dot3(sub3(p, two[0]), along) / dot3(along, along)).clamp(0.0, 1.0);
+                distance3(p, [0, 1, 2].map(|k| two[0][k] + along[k] * part))
+            };
+            kept.windows(2).map(to_piece).fold(f64::INFINITY, f64::min)
+        };
+        points.iter().map(|&p| miss(p)).fold(0.0, f64::max)
+    }
+
+    #[test]
+    fn an_edge_has_no_more_points_than_its_bends_take() {
+        let arc = |radius: f64, turn: f64, n: usize| (0..=n).map(|k| turn * k as f64 / n as f64).map(|t| [radius * t.cos(), radius * t.sin(), 0.0]).collect::<Vec<V3>>();
+        // A knurl's: a third of a millimetre long, and all but straight.
+        let short = arc(0.01, 0.033, 512);
+        let few = needed(short.clone(), OFF, OFF_SHARE);
+        assert!(few.len() > 2 && few.len() < 20, "{} points", few.len());
+        assert_eq!((few[0], few[few.len() - 1]), (short[0], short[512]));
+        // A big one stays as round as it was given.
+        let ring = arc(0.5, 2.0 * PI, 512);
+        let kept = needed(ring.clone(), OFF, OFF_SHARE);
+        assert!(worst(&ring, &kept) <= OFF, "{} off", worst(&ring, &kept));
+        // One that closes has no length from end to end, and a straight one no bends.
+        assert!(kept.len() > 100);
+        let line: Vec<V3> = (0..=512).map(|k| [k as f64, 0.0, 0.0]).collect();
+        assert_eq!(needed(line.clone(), OFF, OFF_SHARE), [line[0], line[512]]);
+        assert_eq!(needed(line[..2].to_vec(), OFF, OFF_SHARE), line[..2]);
+        // Only points that are close together are left out.
+        let count = |points: &[V3]| drawn(Run { points: points.to_vec(), along: Along::Points }).len();
+        assert_eq!((count(&short), count(&ring)), (few.len(), ring.len()));
+    }
+
+    #[test]
+    fn a_spline_is_the_same_by_both_ways_of_working_it_out() {
+        // Clamped, of degree 3, with weights and an inner knot that is there twice.
+        let knots = vec![0.0, 0.0, 0.0, 0.0, 0.3, 0.3, 0.8, 1.0, 1.0, 1.0, 1.0];
+        let poles = [[0.0, 0.0, 0.0], [1.0, 2.0, 0.5], [2.0, -1.0, 1.0], [3.0, 1.5, -2.0], [4.0, 0.0, 0.0], [5.0, 3.0, 1.0], [6.0, 0.0, 2.0]];
+        let points: Vec<(Vec<f64>, f64)> = poles.iter().zip([1.0, 0.7, 1.3, 1.0, 2.0, 0.9, 1.0]).map(|(p, w)| (p.to_vec(), w)).collect();
+        let curve = SplineCurve { n: Nurbs { degree: 3.0, knots, points }, wide: 3, rising: true, lo: 0.0, hi: 1.0 };
+        for k in 0..=100 {
+            let t = f64::from(k) / 100.0;
+            let slow = de_boor(3.0, &curve.n.knots, &curve.n.points, t).unwrap();
+            assert_eq!(curve.at(t).unwrap().to_vec(), slow, "at {t}");
+        }
+    }
 }

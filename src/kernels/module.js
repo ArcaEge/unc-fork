@@ -11,6 +11,11 @@ let compiled = null;
 const env = { cos: Math.cos, sin: Math.sin, atan2: Math.atan2, asin: Math.asin, acos: Math.acos, atan: Math.atan };
 const PAGE = 1 << 16;
 
+// Its functions, with those that say where something is in its memory giving that
+// as it is: past 2 GB, an address comes out of WebAssembly as a negative number.
+const PLACES = ['bytes', 'result', 'floats', 'wholes', 'text'];
+const reachable = (exports) => ({ ...exports, ...Object.fromEntries(PLACES.map((name) => [name, (...given) => exports[name](...given) >>> 0])) });
+
 // A module's bytes, from beside this file.
 export async function wasmBytes(url) {
     if (url.protocol === 'file:') {
@@ -26,7 +31,7 @@ export async function wasmBytes(url) {
 export function ready() {
     loading ||= (async () => {
         const { module, instance } = await WebAssembly.instantiate(await wasmBytes(new URL('./unc.wasm', import.meta.url)), { env });
-        [compiled, e] = [module, instance.exports];
+        [compiled, e] = [module, reachable(instance.exports)];
     })();
     // A failed load is tried again next time.
     loading.catch(() => { loading = null; });
@@ -37,7 +42,7 @@ export function ready() {
 // and what does that there. (Between calls, all that it knows is in its memory.)
 export const moduleShared = () => ({ module: compiled, memory: e.memory.buffer.slice(0) });
 export function readyLike({ module, memory }) {
-    [compiled, e] = [module, new WebAssembly.Instance(module, { env }).exports];
+    [compiled, e] = [module, reachable(new WebAssembly.Instance(module, { env }).exports)];
     const lacks = Math.ceil((memory.byteLength - e.memory.buffer.byteLength) / PAGE);
     if (lacks > 0) e.memory.grow(lacks);
     new Uint8Array(e.memory.buffer).set(new Uint8Array(memory));

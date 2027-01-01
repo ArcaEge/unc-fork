@@ -124,23 +124,26 @@ const SURFACES = [
 ];
 
 // The k-th body of a Parasolid file, meshed: { triangles, normals, faceStarts,
-// edges, edgeStarts, faceSurfaces, faceColors, approximate }.
-export function transmitBody(file, k) {
+// edges, edgeStarts, edgeNodes, faceSurfaces, faceColors, approximate }. Or only
+// `count` of its faces from `from` on, for joinedBody below.
+export function transmitBody(file, k, { from, count } = { from: 0, count: 0 }) {
     const e = exportsOf();
-    if (!e.xt_body(file, k)) throw new Error('no such body');
+    if (!e.xt_body(file, k, from, count)) throw new Error('no such body');
     const { buffer } = e.memory;
     const r = new Float64Array(buffer, e.result(), e.result_len());
     const [triangles, normals, edges, faces, approximate, runs] = r;
     const floats = (from, n) => new Float32Array(buffer, e.floats() + 4 * from, n).slice();
     const edgeStarts = new Uint32Array(runs);
+    const edgeNodes = new Float64Array(runs);
     let segments = 0;
     for (let j = 0; j < runs; j++) {
+        edgeNodes[j] = r[6 + 2 * j];
         edgeStarts[j] = segments;
-        segments += r[6 + j] / 6;
+        segments += r[7 + 2 * j] / 6;
     }
     const faceColors = [];
     const faceSurfaces = [];
-    for (let j = 6 + runs; faceColors.length < faces; j += 12) {
+    for (let j = 6 + 2 * runs; faceColors.length < faces; j += 12) {
         faceColors.push(r[j] < 0 ? null : Array.from(r.subarray(j, j + 3)));
         const n = r.subarray(j + 3, j + 12);
         faceSurfaces.push(SURFACES[n[0]](Array.from(n.subarray(1, 4)), Array.from(n.subarray(4, 7)), n[7], n[8]));
@@ -150,6 +153,48 @@ export function transmitBody(file, k) {
         normals: floats(triangles, normals),
         faceStarts: new Uint32Array(buffer, e.wholes(), faces).slice(),
         edges: floats(triangles + normals, edges),
-        edgeStarts, faceSurfaces, faceColors, approximate,
+        edgeStarts, edgeNodes, faceSurfaces, faceColors, approximate,
+    };
+}
+
+// A body from its pieces, in the order of their faces, and without edgeNodes. An
+// edge between faces of two is in both, and kept once.
+export function joinedBody(pieces) {
+    if (pieces.length === 1) {
+        const { edgeNodes, ...body } = pieces[0];
+        return body;
+    }
+    const met = new Set();
+    const kept = [];
+    for (const { edges, edgeStarts, edgeNodes } of pieces) {
+        edgeNodes.forEach((node, j) => {
+            if (met.has(node)) return;
+            met.add(node);
+            kept.push([node, edges.subarray(edgeStarts[j] * 6, j + 1 < edgeStarts.length ? edgeStarts[j + 1] * 6 : edges.length)]);
+        });
+    }
+    const all = (Kind, lists) => {
+        const out = new Kind(lists.reduce((sum, list) => sum + list.length, 0));
+        let at = 0;
+        for (const list of lists) {
+            out.set(list, at);
+            at += list.length;
+        }
+        return out;
+    };
+    const starts = (lists, size) => {
+        let at = 0;
+        return lists.map((list) => (at += list.length / size) - list.length / size);
+    };
+    const from = starts(pieces.map(({ triangles }) => triangles), 9);
+    return {
+        triangles: all(Float32Array, pieces.map(({ triangles }) => triangles)),
+        normals: all(Float32Array, pieces.map(({ normals }) => normals)),
+        faceStarts: all(Uint32Array, pieces.map(({ faceStarts, faceColors }, p) => faceStarts.subarray(0, faceColors.length).map((at) => at + from[p]))),
+        edges: all(Float32Array, kept.map(([, lines]) => lines)),
+        edgeStarts: Uint32Array.from(starts(kept.map(([, lines]) => lines), 6)),
+        faceSurfaces: pieces.flatMap(({ faceSurfaces }) => faceSurfaces),
+        faceColors: pieces.flatMap(({ faceColors }) => faceColors),
+        approximate: pieces.reduce((sum, { approximate }) => sum + approximate, 0),
     };
 }

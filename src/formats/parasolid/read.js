@@ -4,6 +4,7 @@ import { design } from '../../core/bodies.js';
 import { multiply, place } from '../../core/matrices.js';
 import { bodyAt, sameNumbers as same, STILL } from '../../core/placing.js';
 import { guessUpAxis } from '../../core/up.js';
+import { joinedBody } from '../../kernels/parasolid.js';
 import { detailsOf, readHeader } from './header.js';
 import { openShapes } from './shapes.js';
 
@@ -13,6 +14,9 @@ const MOST = 100_000;
 const DEEPEST = 100;
 // No body is quite clear, or there would be nothing to see.
 const FAINTEST = 0.1;
+// How many faces of a body are meshed at a time. Small enough that a body that is
+// most of a file is shared out evenly, and far more than most bodies have.
+const PIECE = 1000;
 // How long meshing goes on before others help with it, in milliseconds.
 const SOON = 250;
 
@@ -55,24 +59,25 @@ async function meshAll(shapes, { name, progress, signal }) {
     const total = contents.bodies.reduce((sum, { faces }) => sum + faces + 1, 0);
     let done = 0;
     let told = 0;
-    const meshes = [];
+    const made = contents.bodies.map(() => []);
     // Those that take longest first, so that none is left for the end.
-    const left = contents.bodies.map((_, k) => k).sort((a, b) => contents.bodies[a].faces - contents.bodies[b].faces);
+    const left = contents.bodies.flatMap(({ faces }, k) => piecesOf(faces).map((piece, at) => ({ k, piece, at, size: piece?.count ?? faces }))).sort((a, b) => a.size - b.size);
+    const some = left.length;
     const work = async (body) => {
         while (left.length) {
             signal?.throwIfAborted();
             if (Date.now() - told > 50) {
-                progress({ stage: 'meshing', name: name || '', done: contents.bodies.length - left.length, total: contents.bodies.length, share: done / total });
+                progress({ stage: 'meshing', name: name || '', done: Math.floor((some - left.length) * contents.bodies.length / some), total: contents.bodies.length, share: done / total });
                 told = Date.now();
             }
-            const k = left.pop();
+            const next = left.pop();
             try {
-                meshes[k] = await body(k);
+                made[next.k][next.at] = await body(next.k, next.piece);
             } catch (error) {
-                left.push(k);
+                left.push(next);
                 throw error;
             }
-            done += contents.bodies[k].faces + 1;
+            done += next.size + (next.at ? 0 : 1);
         }
     };
     // For a small file, starting others would take longer than it does. (What
@@ -88,7 +93,14 @@ async function meshAll(shapes, { name, progress, signal }) {
     } finally {
         clearTimeout(help);
     }
-    return Object.assign(meshes, { root: contents, missing: [] });
+    return Object.assign(made.map(joinedBody), { root: contents, missing: [] });
+}
+
+// A body's pieces, as { from, count } of its faces, or the one that is all of it.
+function piecesOf(faces) {
+    if (faces < 2 * PIECE) return [undefined];
+    const count = Math.ceil(faces / Math.floor(faces / PIECE));
+    return Array.from({ length: Math.ceil(faces / count) }, (_, at) => ({ from: at * count, count }));
 }
 
 const clean = (name) => (name || '').replace(/[\0-\x1f\x7f]+/g, ' ').trim();

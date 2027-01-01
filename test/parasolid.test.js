@@ -3,7 +3,11 @@
 
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { readHeader } from '../src/formats/parasolid/header.js';
+import { readShapes } from '../src/formats/parasolid/shapes.js';
 import { createUnc } from '../src/index.js';
+import { ready } from '../src/kernels/module.js';
+import { joinedBody } from '../src/kernels/parasolid.js';
 import { schemaText } from '../src/kernels/parasolid-schema.js';
 import { parasolidBox } from './files.js';
 import { mesher } from './occt.js';
@@ -63,6 +67,21 @@ test('a ball that is half a circle turned is drawn, though it has no edges', asy
     assert.ok(volume > 4.1 && volume < 4.19, `${volume} cm3`);
     for (let i = 0; i < t.length; i += 3) assert.ok(Math.abs(Math.hypot(t[i], t[i + 1], t[i + 2]) - 1) < 1e-4);
     assert.ok([0, 1, 2].every((k) => Math.abs(ball.normals[k] - t[k]) < 0.1));
+});
+
+test('a body meshed a few faces at a time is the same as in one go', async () => {
+    await ready();
+    const { transmit, schema } = readHeader(box({ colour: [1, 0.5, 0] }));
+    const shapes = readShapes(transmit, schema);
+    const whole = joinedBody([shapes.body(0)]);
+    // (The last is asked for more faces than are left.)
+    const pieces = joinedBody([0, 2, 4].map((from) => shapes.body(0, { from, count: from === 4 ? 9 : 2 })));
+    for (const key of ['triangles', 'normals', 'faceStarts', 'faceSurfaces', 'faceColors', 'approximate']) assert.deepEqual(pieces[key], whole[key], key);
+    // Each edge is there once, though most are between faces of two pieces, in
+    // the order that they are met.
+    const edgesOf = ({ edges, edgeStarts }) => Array.from(edgeStarts, (at, k) => String(edges.slice(at * 6, edgeStarts[k + 1] === undefined ? edges.length : edgeStarts[k + 1] * 6))).sort();
+    assert.deepEqual(edgesOf(pieces), edgesOf(whole));
+    assert.equal(pieces.edgeNodes, undefined);
 });
 
 test('a Parasolid assembly has each part where it is, drawn once', async () => {
