@@ -278,6 +278,25 @@ export interface Between {
     angle: number | null;
     centreToCentre: number | null;
 }
+/** A body's mesh with more triangles where it curves: the same faces and edges, in the same order. */
+export interface Rounded {
+    triangles: Float32Array;
+    normals: Float32Array;
+    /** RGB for each corner, where the body has them. */
+    colors?: Float32Array;
+    faceStarts: Uint32Array;
+    /** What each face is, for the gap check: as the body says it, or as was found for a curved one. */
+    faceSurfaces: NonNullable<PlacedBody['faceSurfaces']>;
+    edges: Float32Array | null;
+    edgeStarts?: Uint32Array;
+}
+/**
+ * A body's mesh made rounder, for drawing: cylinders, cones, balls and
+ * rings no more than `off` centimetres off (0.001) and other curves no more than
+ * `freeform` (the same), with no more than `most` triangles. Null where it is round
+ * enough. The body itself isn't changed.
+ */
+export function rounded(body: Pick<Body, 'triangles' | 'normals' | 'faceStarts' | 'edges' | 'edgeStarts' | 'colors'> & Pick<PlacedBody, 'faceSurfaces'>, options?: { off?: number; freeform?: number; most?: number }): Rounded | null;
 /** One body of a part, as it is drawn: `matrix` (4x4, by columns) puts it where it is. */
 export interface PlacedBody { triangles: Float32Array; matrix?: ArrayLike<number> | null; faceStarts?: ArrayLike<number>; faceSurfaces?: ({ kind: string; point?: Vector; axis?: Vector; normal?: Vector; radius?: number; angle?: number; major?: number; minor?: number } | null)[] | null }
 /** A gap, less than 0 where the parts overlap, and its place on the first part and on the second. */

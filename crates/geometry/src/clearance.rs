@@ -20,6 +20,10 @@ const ON: f64 = 5e-4;
 const SAME: f64 = 1e-5;
 /// Less than this either way is no gap at all, in centimetres (5 microns).
 const NONE: f64 = 5e-4;
+/// How far the sides of a ball's triangles are off it at most, as a share of its
+/// radius (32 degrees each, and OpenCascade's are 29): a few corners that only
+/// happen to lie on one are further apart.
+const BALL: f64 = 0.04;
 /// How many pairs of faces have their closest place looked for more finely.
 const POLISHED: usize = 300;
 /// Two faces look at each other when their directions are within about 25
@@ -54,7 +58,7 @@ fn middle(a: V3, b: V3) -> V3 {
 // ---------- what a face is ----------
 
 #[derive(Clone, Copy, Debug)]
-enum Surface {
+pub enum Surface {
     Plane { point: V3, normal: V3 },
     Cylinder { point: V3, axis: V3, radius: f64 },
     /// From its tip, opening along `axis`; the sine and cosine of half its angle.
@@ -75,7 +79,7 @@ fn from_axis(p: V3, point: V3, axis: V3) -> (f64, f64, V3) {
 impl Surface {
     /// How far off it a point is, and the way there: up from a plane, and
     /// outwards from anything round.
-    fn from(&self, p: V3) -> (f64, V3) {
+    pub fn from(&self, p: V3) -> (f64, V3) {
         match *self {
             Surface::Plane { point, normal } => (dot(sub(p, point), normal), normal),
             Surface::Cylinder { point, axis, radius } => {
@@ -98,6 +102,18 @@ impl Surface {
         }
     }
 
+    /// As `told` reads it.
+    pub fn numbers(&self) -> [f64; 9] {
+        let put = |kind: f64, p: V3, n: V3, one: f64, two: f64| [kind, p[0], p[1], p[2], n[0], n[1], n[2], one, two];
+        match *self {
+            Surface::Plane { point, normal } => put(1.0, point, normal, 0.0, 0.0),
+            Surface::Cylinder { point, axis, radius } => put(2.0, point, axis, radius, 0.0),
+            Surface::Cone { tip, axis, sine, cosine } => put(3.0, tip, axis, sine.atan2(cosine).to_degrees(), 0.0),
+            Surface::Sphere { centre, radius } => put(4.0, centre, [0.0; 3], radius, 0.0),
+            Surface::Torus { centre, axis, major, minor } => put(5.0, centre, axis, major, minor),
+        }
+    }
+
     fn fits(&self, corners: &[V3]) -> bool {
         corners.iter().all(|&p| self.from(p).0.abs() < ON)
     }
@@ -105,7 +121,7 @@ impl Surface {
 
 /// What the file says of a face: a kind and eight numbers, a point, an axis
 /// or normal, and a radius or two (a cone's: half its angle, in degrees).
-fn told(n: &[f64], corners: &[V3]) -> Option<Surface> {
+pub fn told(n: &[f64], corners: &[V3]) -> Option<Surface> {
     let point = [n[1], n[2], n[3]];
     let axis = unit([n[4], n[5], n[6]]);
     let found = match n[0] as u32 {
@@ -200,8 +216,8 @@ fn square_to(normals: &[V3]) -> V3 {
     unit([turn[0][least], turn[1][least], turn[2][least]])
 }
 
-/// A plane, cylinder or sphere that every corner of a face is on.
-fn looked_for(corners: &[V3], normals: &[V3], areas: &[f64]) -> Option<Surface> {
+/// A plane, cylinder, sphere or cone that every corner of a face is on.
+pub fn looked_for(corners: &[V3], normals: &[V3], areas: &[f64]) -> Option<Surface> {
     let largest = (0..areas.len()).max_by(|&a, &b| areas[a].total_cmp(&areas[b]))?;
     let plane = Surface::Plane { point: corners[largest * 3], normal: normals[largest] };
     if plane.fits(corners) {
@@ -240,12 +256,50 @@ fn looked_for(corners: &[V3], normals: &[V3], areas: &[f64]) -> Option<Surface> 
         let radius = (c + (a * a + b * b) / 4.0).sqrt();
         Some(Surface::Cylinder { point: along(along(from, x, a / 2.0), y, b / 2.0), axis, radius }).filter(|s| radius.is_finite() && s.fits(corners))
     });
-    cylinder.or_else(|| {
+    let sphere = || {
         let [a, b, c, d] = solve(m4, v4)?;
         let radius = (d + (a * a + b * b + c * c) / 4.0).sqrt();
         let sphere = Surface::Sphere { centre: [from[0] + a / 2.0, from[1] + b / 2.0, from[2] + c / 2.0], radius };
-        (radius.is_finite() && sphere.fits(corners)).then_some(sphere)
-    })
+        (radius.is_finite() && sphere.fits(corners) && corners.chunks_exact(3).all(|t| (0..3).all(|k| -sphere.from(middle(t[k], t[(k + 1) % 3])).0 < radius * BALL))).then_some(sphere)
+    };
+    // (A cone first: where it goes from one rim to the other in one piece, its
+    // corners are on a ball too, which bulges far from it.)
+    cylinder.or_else(|| cone_through(corners, normals)).or_else(sphere)
+}
+
+/// The cone that every corner of a face is on. Each of its flat pieces lies
+/// along two straight lines to the tip, and so goes through it.
+fn cone_through(corners: &[V3], normals: &[V3]) -> Option<Surface> {
+    let from = corners[0];
+    let (mut m, mut v) = ([[0.0; 3]; 3], [0.0; 3]);
+    for (t, n) in normals.iter().enumerate() {
+        let away = dot(sub(corners[t * 3], from), *n);
+        for i in 0..3 {
+            for j in 0..3 {
+                m[i][j] += n[i] * n[j];
+            }
+            v[i] += n[i] * away;
+        }
+    }
+    let tip = along(from, solve(m, v)?, 1.0);
+    // All the ways out from the tip are at the same angle to the axis.
+    let (mut m, mut v) = ([[0.0; 3]; 3], [0.0; 3]);
+    for &p in corners {
+        let way = unit(sub(p, tip));
+        for i in 0..3 {
+            for j in 0..3 {
+                m[i][j] += way[i] * way[j];
+            }
+            v[i] += way[i];
+        }
+    }
+    let axis = solve(m, v)?;
+    let cosine = 1.0 / length(axis);
+    if !(cosine > 0.0 && cosine < 1.0) {
+        return None;
+    }
+    let cone = Surface::Cone { tip, axis: unit(axis), sine: (1.0 - cosine * cosine).sqrt(), cosine };
+    cone.fits(corners).then_some(cone)
 }
 
 struct Face {
@@ -1065,20 +1119,8 @@ pub fn clearance(one: &Part, two: &Part, how: &How, result: &mut Vec<f64>, float
         result.push(part.faces.len() as f64);
         for face in &part.faces {
             let mut n = [0.0; 10];
-            let mut put = |kind: f64, point: V3, axis: V3, one: f64, two: f64| {
-                n[0] = kind;
-                n[1..4].copy_from_slice(&point);
-                n[4..7].copy_from_slice(&axis);
-                n[7] = one;
-                n[8] = two;
-            };
-            match face.surface {
-                Some(Surface::Plane { point, normal }) => put(1.0, point, normal, 0.0, 0.0),
-                Some(Surface::Cylinder { point, axis, radius }) => put(2.0, point, axis, radius, 0.0),
-                Some(Surface::Cone { tip, axis, sine, cosine }) => put(3.0, tip, axis, sine.atan2(cosine).to_degrees(), 0.0),
-                Some(Surface::Sphere { centre, radius }) => put(4.0, centre, [0.0; 3], radius, 0.0),
-                Some(Surface::Torus { centre, axis, major, minor }) => put(5.0, centre, axis, major, minor),
-                None => {}
+            if let Some(surface) = face.surface {
+                n[..9].copy_from_slice(&surface.numbers());
             }
             n[9] = face.out;
             result.extend(n);

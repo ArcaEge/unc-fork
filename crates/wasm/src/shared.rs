@@ -2,7 +2,7 @@
 
 use crate::buffers::*;
 use unc_geometry::surfaces::{read_v3, Reader};
-use unc_geometry::{bodies, clearance, measure, part, V3};
+use unc_geometry::{bodies, clearance, measure, part, round, V3};
 
 // ---------- measuring ----------
 
@@ -237,4 +237,46 @@ pub extern "C" fn body_from() {
 pub extern "C" fn mesh_body(count: usize) {
     let raw: Vec<f32> = unsafe { SCRATCH[..count].iter().map(|&x| x as f32).collect() };
     put_body(bodies::mesh_body(&raw));
+}
+
+/// A body drawn rounder (round.rs). The scratch buffer has five counts
+/// (numbers in the triangles, whether there are colours, faces, numbers in the
+/// edges, and edges), what is wanted (off, turn, least, free, most), the first
+/// triangle of each face and piece of each edge, what each face is (nine
+/// numbers, 0 first for unknown), and then, as single-precision numbers, the
+/// triangles, normals, colours and edges. Gives 0 where the body is round
+/// enough; otherwise the same four lists go to `floats`, the two lists of firsts
+/// to `wholes`, and to `result` how many numbers the triangles and the edges
+/// have, and what each curved face is.
+#[no_mangle]
+pub extern "C" fn rounder() -> u32 {
+    let data = unsafe { &SCRATCH[..] };
+    let mut r = Reader { data, at: 0 };
+    let (corners, coloured, faces, edged, runs) = (r.count(), r.next() != 0.0, r.count(), r.count(), r.count());
+    let want = round::Want { off: r.next(), turn: r.next(), least: r.next(), free: r.next(), most: r.count() };
+    let whole = |list: Vec<f64>| list.into_iter().map(|x| x as u32).collect::<Vec<u32>>();
+    let starts = whole(r.take(faces));
+    let run_starts = whole(r.take(runs));
+    let kinds = r.take(faces * 9);
+    let singles = unsafe { std::slice::from_raw_parts(data[r.at..].as_ptr() as *const f32, (data.len() - r.at) * 2) };
+    let mut at = 0;
+    let mut take = |n: usize| {
+        at += n;
+        singles[at - n..at].to_vec()
+    };
+    let body = round::Drawn { triangles: take(corners), normals: take(corners), colours: take(if coloured { corners } else { 0 }), starts, edges: take(edged), runs: run_starts, kinds };
+    let Some(mut made) = round::rounder(&body, &want) else { return 0 };
+    unsafe {
+        RESULT.clear();
+        RESULT.extend([made.triangles.len() as f64, made.edges.len() as f64]);
+        RESULT.append(&mut made.kinds);
+        FLOATS.clear();
+        for list in [&mut made.triangles, &mut made.normals, &mut made.colours, &mut made.edges] {
+            FLOATS.append(list);
+        }
+        WHOLES.clear();
+        WHOLES.append(&mut made.starts);
+        WHOLES.append(&mut made.runs);
+    }
+    1
 }

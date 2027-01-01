@@ -14,6 +14,7 @@ pub mod measure;
 pub mod mesh;
 pub mod nearest;
 pub mod part;
+pub mod round;
 pub mod surfaces;
 pub mod winding;
 

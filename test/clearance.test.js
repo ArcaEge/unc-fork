@@ -257,3 +257,13 @@ test('colours that only change at some gaps are as right there', () => {
     assert.ok(fewer < many, `${fewer} of ${many}`);
     fine.forEach((area, k) => assert.ok(Math.abs(area - coarse[k]) < area * 0.1, `${steps[k]}: ${area} and ${coarse[k]}`));
 });
+
+test('a countersink drawn from rim to rim is a cone, not the ball through both rims', () => {
+    // From 0.5 to 1 wide over 0.5, and a screw's head 0.01 above it all round.
+    const cone = (r0, r1, z0, z1, flip) => { const pieces = strip(ring(24, r0, z0), ring(24, r1, z1)); return flip ? back(pieces) : pieces; };
+    const sink = body([cone(0.5, 1, 0, 0.5, true), strip(ring(24, 1, 0.5), ring(24, 2, 0.5)).map((p) => [...p].reverse())]);
+    const lift = 0.01 * Math.SQRT2;
+    const head = body([cone(0.5, 1, lift, 0.5 + lift, false), [ring(24, 1, 0.5 + lift).slice(1)], [ring(24, 0.5, lift).slice(1).reverse()]]);
+    const found = measure.clearance([head], [sink]);
+    near(found.gap, 0.01, 1e-4);
+});
