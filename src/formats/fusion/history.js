@@ -2,6 +2,7 @@
 
 import { giveExact } from '../../core/exact.js';
 import { place, rotate } from '../../core/matrices.js';
+import { cross, length } from '../../core/vectors.js';
 import { kernelShape } from '../../export/kernel-shape.js';
 import { findUtf16 } from './bytes.js';
 import { centreOfMass, nameOf, surfaceArea } from './names.js';
@@ -72,6 +73,9 @@ export async function readHistoryOf(crew, entry, component, { records, own, bare
         places.set(brep.finished ?? k, k);
     });
     const shown = matchDrawn(finals, component.bodies, placed);
+    // Those that what is drawn can't be a picture of: its own mesh says more
+    // than the shape of another body would.
+    const others = new Set([...shown].filter(([k, body]) => body && !sameSurface(finals.get(k).triangles, body.triangles)).map(([k]) => k));
     const names = matchRecords(finals, shown, records, own);
     // Without a history nothing is drawn from these again but hidden bodies.
     if (last === null) for (const [k, body] of shown) if (body) finals.delete(k);
@@ -187,7 +191,7 @@ export async function readHistoryOf(crew, entry, component, { records, own, bare
     // `matrix` where it is for a copy of it elsewhere.
     stateAt.exact = async (body, matrix) => {
         const [k] = [...shown].find(([, one]) => one === body) || [];
-        return k === undefined ? null : exactly(last, places.get(k), matrix);
+        return k === undefined || others.has(k) ? null : exactly(last, places.get(k), matrix);
     };
     // The bodies that were hidden when the file was saved, made the first time
     // they are asked for, and the names of any that came out wrong. They start
@@ -229,20 +233,26 @@ export async function readHistoryOf(crew, entry, component, { records, own, bare
 
 // Which drawn body each of the finished model's is, or null, by size and
 // place, nearest first: the B-rep's own mesh of a swept or blended face can
-// stray a little from Fusion's.
+// stray a little from Fusion's. A body can have been made from a copy of a
+// hidden one and fill the same box, so how much surface they have and where
+// the middle of it is count as much as the box does.
 function matchDrawn(finals, bodies, placed) {
-    const drawn = bodies.map((body) => boxOf(body.triangles));
+    const drawn = bodies.map(({ triangles }) => ({ box: boxOf(triangles), ...surfaceOf(triangles) }));
     const shown = new Map([...finals.keys()].map((k) => [k, null]));
     const pairs = [];
     for (const [k, brep] of finals) {
-        const box = boxOf(placed(brep).triangles);
+        const { triangles } = placed(brep);
+        const box = boxOf(triangles);
+        const { area, middle } = surfaceOf(triangles);
         const size = Math.hypot(box[3] - box[0], box[4] - box[1], box[5] - box[2]);
         drawn.forEach((d, j) => {
-            if (!d) return;
-            const off = Math.max(...d.map((v, a) => Math.abs(v - box[a])));
+            if (!d.box) return;
+            const off = Math.max(...d.box.map((v, a) => Math.abs(v - box[a])));
             // One further off is only its when nothing else is: every drawn
             // body is one of these.
-            if (off < size * 0.5 || off < 0.05) pairs.push([off, k, j, off < Math.max(0.05, size * 0.15)]);
+            if (!(off < size * 0.5 || off < 0.05)) return;
+            const unlike = (off + Math.hypot(...middle.map((v, a) => v - d.middle[a]))) / (size || 1) + Math.abs(area - d.area) / (Math.max(area, d.area) || 1);
+            pairs.push([unlike, k, j, off < Math.max(0.05, size * 0.15)]);
         });
     }
     pairs.sort((a, b) => a[0] - b[0]);
@@ -255,6 +265,28 @@ function matchDrawn(finals, bodies, placed) {
         }
     }
     return shown;
+}
+
+// Whether two meshes can be of one body, by how much surface they have: the two
+// that a file has of a body are within 1% of each other.
+function sameSurface(a, b) {
+    const [one, other] = [surfaceArea(a), surfaceArea(b)];
+    return Math.abs(one - other) <= Math.max(one, other) * 0.03;
+}
+
+// How much surface some triangles have, and where the middle of it is.
+function surfaceOf(triangles) {
+    let area = 0;
+    const middle = [0, 0, 0];
+    for (let k = 0; k < (triangles?.length || 0); k += 9) {
+        const [ax, ay, az, bx, by, bz, cx, cy, cz] = triangles.subarray(k, k + 9);
+        const one = length(cross([bx - ax, by - ay, bz - az], [cx - ax, cy - ay, cz - az])) / 2;
+        area += one;
+        middle[0] += one * (ax + bx + cx) / 3;
+        middle[1] += one * (ay + by + cy) / 3;
+        middle[2] += one * (az + bz + cz) / 3;
+    }
+    return { area, middle: middle.map((v) => v / (area || 1)) };
 }
 
 // What the design says of each of the finished model's bodies that isn't
