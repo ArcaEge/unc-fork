@@ -168,6 +168,23 @@ test('keeps to the part of a crossed torus that is meant', () => {
     }
 });
 
+test('writes a mesh that has a triangle with no width', async () => {
+    const design = await unc.open(new Blob([stlBox([10, 10, 10])]), { name: 'box.stl' });
+    const list = [...all(design)[0].triangles];
+    // One triangle's first side is cut in two, and the sliver between that and
+    // the whole side beside it is a triangle too.
+    const [a, b, c] = [0, 3, 6].map((k) => list.slice(k, k + 3));
+    const middle = a.map((v, k) => (v + b[k]) / 2);
+    const triangles = Float32Array.from([...a, ...middle, ...c, ...middle, ...b, ...c, ...a, ...b, ...middle, ...list.slice(9)]);
+    for (const format of ['step', 'x_b']) {
+        const back = await again(await design.export([{ name: 'Box', bodies: [{ name: 'Body', triangles }] }], format));
+        const { volume, closed } = back.properties(all(back));
+        assert.ok(closed);
+        near(volume, 1, 1e-6);
+        assert.equal(all(back)[0].faceStarts.length, 6);
+    }
+});
+
 test('sweeps a spline as far as its face goes', () => {
     const curve = { kind: 'spline', degree: 1, knots: [0, 0, 1, 1], points: [[0, 0, 0, 1], [1, 0, 0.5, 1]] };
     const swept = sweptSurface({ curve, along: [0, 0, -2] }, [[0, 0, 3], [1, 0, -1]]);
