@@ -15,11 +15,13 @@ import { extensionOf, fileNameOf } from './core/names.js';
 import { savedModels } from './core/saved.js';
 import { threedxml } from './formats/3dxml/index.js';
 import { cadmpeg } from './formats/cadmpeg/index.js';
+import { dwg } from './formats/dwg/index.js';
 import { dxf } from './formats/dxf/index.js';
 import { freecad } from './formats/freecad/index.js';
 import { fusion } from './formats/fusion/index.js';
 import { gcode } from './formats/gcode/index.js';
 import { gltf } from './formats/gltf/index.js';
+import { jt } from './formats/jt/index.js';
 import { obj } from './formats/obj/index.js';
 import { parasolid } from './formats/parasolid/index.js';
 import { ply } from './formats/ply/index.js';
@@ -37,7 +39,7 @@ export { newestOnly } from './core/worker-client.js';
 export { ready };
 
 // Every kind of file unc reads by itself. Each is a plugin like any other.
-export const formats = [fusion, freecad, solidworks, step, parasolid, cadmpeg, threedxml, stl, threemf, obj, ply, gltf, dxf, gcode, zip];
+export const formats = [fusion, freecad, solidworks, step, parasolid, cadmpeg, threedxml, jt, stl, threemf, obj, ply, gltf, dwg, dxf, gcode, zip];
 
 const OCCT = 'https://cdn.jsdelivr.net/npm/occt-import-js@0.0.23/dist/';
 

@@ -1,0 +1,38 @@
+diff --git a/crates/cadmpeg-codec-dwg/src/record.rs b/crates/cadmpeg-codec-dwg/src/record.rs
+index 96791a6fb0..33e228376d 100644
+--- a/crates/cadmpeg-codec-dwg/src/record.rs
++++ b/crates/cadmpeg-codec-dwg/src/record.rs
+@@ -213,6 +213,15 @@ impl RecordStreams<'_> {
+     }
+ }
+ 
++/// The entities before and after one that has no links of its own: until R2004
++/// those are the ones whose handles are next to its own.
++fn implied_links(version: DwgVersion, handle: u64) -> (Option<u64>, Option<u64>) {
++    if version.is_at_least_r2004() {
++        return (None, None);
++    }
++    (handle.checked_sub(1).filter(|&h| h != 0), handle.checked_add(1))
++}
++
+ /// Frames one object record at byte `offset` in `objects_bytes`, reading its
+ /// length, type code, sub-stream bounds, handle, EED, and common header.
+ pub(crate) fn frame_object_record<'a>(
+@@ -409,7 +418,7 @@ pub(crate) fn frame_object_record<'a>(
+                         Some(handles.read_h()?.resolve(obj_handle)),
+                     )
+                 } else {
+-                    (None, None)
++                    implied_links(version, obj_handle)
+                 };
+                 let cb = if version.is_at_least_r2004() && (color.flag & 0x40) != 0 {
+                     Some(handles.read_h()?.resolve(obj_handle))
+@@ -431,7 +440,7 @@ pub(crate) fn frame_object_record<'a>(
+                     Some(handles.read_h()?.resolve(obj_handle))
+                 };
+                 let (prev, next) = if nolinks {
+-                    (None, None)
++                    implied_links(version, obj_handle)
+                 } else {
+                     (
+                         Some(handles.read_h()?.resolve(obj_handle)),

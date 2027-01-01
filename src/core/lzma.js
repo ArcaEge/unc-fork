@@ -1,4 +1,5 @@
-// Unpacks LZMA, which 7-Zip and others can use inside a zip (method 14).
+// Unpacks LZMA, which 7-Zip and others can use inside a zip (method 14), and xz,
+// which JT files have inside them.
 //
 // What comes out is also what it copies from, however far back, so it is done
 // here and not in Rust, which would need a second copy of up to the whole file.
@@ -41,6 +42,80 @@ export async function unlzma(raw, size) {
     }
     if (state.length !== size) throw new Error(DAMAGED);
     return out;
+}
+
+// An .xz stream, whose blocks are LZMA2: LZMA in chunks that each start the
+// reading of bits anew, and say whether what was learnt so far still counts. Its
+// checksums are left unread. No more than `most` bytes are believed to come out.
+export async function unxz(raw, most) {
+    const fail = () => { throw new Error(DAMAGED); };
+    const view = new DataView(raw.buffer, raw.byteOffset, raw.byteLength);
+    if (raw.length < 24 || view.getUint32(0) !== 0xfd377a58 || view.getUint16(4) !== 0x5a00) fail();
+    const check = [0, 4, 4, 4, 8, 8, 8, 16, 16, 16, 32, 32, 32, 64, 64, 64][raw[7] & 15];
+    let out = new Uint8Array(Math.min(most, raw.length * 8 + 65536));
+    let length = 0;
+    const room = (more) => {
+        if (length + more > most) fail();
+        if (length + more <= out.length) return;
+        const grown = new Uint8Array(Math.min(most, Math.max(out.length * 2, length + more)));
+        grown.set(out.subarray(0, length));
+        out = grown;
+    };
+    let at = 12;
+    let since = Date.now();
+    while (at < raw.length && raw[at]) {
+        // A block's header: its length, which sizes it gives, and how it is packed.
+        const header = (raw[at] + 1) * 4;
+        let from = at + 2;
+        for (const given of [0x40, 0x80]) if (raw[at + 1] & given) while (raw[from++] & 0x80) if (from >= raw.length) fail();
+        if (raw[at + 1] & 0x3f || raw[from] !== 0x21 || raw[from + 1] !== 1) fail();
+        const begin = at += header;
+        // What is copied never comes from before `base`.
+        let base = length;
+        let state = null;
+        let probs = null;
+        let props = null;
+        for (;;) {
+            const kind = raw[at++];
+            if (kind === undefined) fail();
+            if (!kind) break;
+            if (kind < 0x80) {
+                // As it is. (What was learnt goes on counting.)
+                if (kind > 2 || at + 2 > raw.length) fail();
+                const size = view.getUint16(at) + 1;
+                at += 2;
+                if (kind === 1) base = length;
+                if (at + size > raw.length) fail();
+                room(size);
+                out.set(raw.subarray(at, at + size), length);
+                [at, length] = [at + size, length + size];
+                continue;
+            }
+            if (at + 5 > raw.length) fail();
+            const size = ((kind & 31) << 16) + view.getUint16(at) + 1;
+            const packed = view.getUint16(at + 2) + 1;
+            at += 4;
+            if (kind >= 0xe0) base = length;
+            if (kind >= 0xc0) {
+                const byte = raw[at++];
+                if (byte >= 225) fail();
+                props = [byte % 9, Math.floor(byte / 9) % 5, Math.floor(byte / 45)];
+            }
+            if (!props || at + packed > raw.length || raw[at] !== 0) fail();
+            if (kind >= 0xa0 || !state) {
+                probs = new Uint16Array(LITERAL + (0x300 << (props[0] + props[1]))).fill(1024);
+                state = { kind: 0, reps: [0, 0, 0, 0] };
+            }
+            room(size);
+            Object.assign(state, { at: at + 5, range: 0xffffffff, code: view.getUint32(at + 1), length: length - base, over: false });
+            run(raw.subarray(0, at + packed), out.subarray(base, length + size), probs, state, length - base + size, props[0], (1 << props[1]) - 1, (1 << props[2]) - 1);
+            if (state.length !== length - base + size) fail();
+            [at, length] = [at + packed, length + size];
+            if (Date.now() - since > 100) { await new Promise((resolve) => { setTimeout(resolve); }); since = Date.now(); }
+        }
+        at = begin + Math.ceil((at - begin) / 4) * 4 + check;
+    }
+    return out.slice(0, length);
 }
 
 // Decodes until `until` bytes are out, or the mark that ends the stream. All

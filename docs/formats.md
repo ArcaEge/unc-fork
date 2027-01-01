@@ -95,7 +95,7 @@ Not read: files from versions of Parasolid older than 7, and faces that are mesh
 
 How much of a file cadmpeg knows differs with the program and its version. Faces it can't draw are left out and counted in `details`.
 
-Of others it can so far only tell what they are, and for some find the picture saved in them: JT, PRC, Revit, DWG, ZW3D and Vectorworks. Such a file opens as a design with no bodies, with `picture` and a `note` that says so, or fails with that note where it has no picture.
+Of others it can so far only tell what they are, and for some find the picture saved in them: PRC, Revit, ZW3D and Vectorworks. Such a file opens as a design with no bodies, with `picture` and a `note` that says so, or fails with that note where it has no picture.
 
 ## STL: `.stl`
 
@@ -114,6 +114,18 @@ Meshes with colours. An OBJ takes its colours from the `.mtl` beside it. A `.glb
 What CATIA and 3DEXPERIENCE give a design to others in (`src/formats/3dxml/`): the assembly tree, and for each part the triangles of each face at their finest, with colours. One that isn't a zip has its parts in files beside it.
 
 Not read: shapes saved in CATIA's own form (`UVR` in the file), which is what 3DEXPERIENCE writes unless told to export them as tessellated.
+
+## JT: `.jt`
+
+What NX, Teamcenter, Creo and others pass designs on in (`src/formats/jt/`), from versions 8, 9 and 10: the assembly tree with names, colours and where each part goes, and of each part the finest mesh that the file has, or its lines. A part with an exact shape (Parasolid) and no mesh is drawn from that. Parts in files of their own are read when they are beside the assembly, and named in `references` when they aren't. [How a JT file is laid out](formats/jt.md).
+
+Not read: exact shapes in JT's own older form (JT B-Rep) or as ULP or STEP where a part has nothing else, pictures on surfaces, and notes and dimensions (PMI). A shape that can't be read is left out and counted in `details`.
+
+## DWG: `.dwg`
+
+AutoCAD's drawings (`src/formats/dwg/`), from its releases 1.4 to 2018 and later: each layer's lines as a sketch in the layer's colour, as for a DXF, with its blocks where they are put, and solids and meshes as bodies. Layers that are off or frozen are left out. A drawing that is only on its sheets shows the first that has something. cadmpeg reads the file, in a module of its own.
+
+Not drawn: texts and dimensions, which are counted in `details`, points, and lines that never end.
 
 ## DXF, G-code: `.dxf` `.gcode`
 

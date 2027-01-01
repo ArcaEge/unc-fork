@@ -1,0 +1,48 @@
+# cadmpeg (https://github.com/cadmpeg/cadmpeg) with the few functions that
+# JavaScript calls to read drawings. It shares what it can with
+# ../cadmpeg-readers/, which is made of an older cadmpeg that can't read a DWG:
+# moving all of the other readers on would mean checking every one of them again.
+[workspace]
+exclude = ["source"]
+
+[package]
+name = "unc-cadmpeg-drawings"
+description = "cadmpeg's readers of drawings as a WebAssembly module, for unc"
+version = "0.1.0"
+edition = "2021"
+license = "GPL-3.0-only"
+publish = false
+
+[lib]
+name = "cadmpeg"
+crate-type = ["cdylib"]
+
+[dependencies]
+# (Where scripts/build-cadmpeg.mjs puts cadmpeg's own source.)
+cadmpeg-codec-dwg = { path = "source/crates/cadmpeg-codec-dwg", optional = true }
+cadmpeg-core = { path = "source/crates/cadmpeg-core" }
+cadmpeg-ir = { path = "source/crates/cadmpeg-ir", features = ["whole-records"] }
+cadmpeg-tessellate = { path = "source/crates/cadmpeg-tessellate" }
+serde_json = "1"
+
+[features]
+dwg = ["dep:cadmpeg-codec-dwg"]
+
+[lints.rust]
+# (What is shared is made for more formats than this has.)
+dead_code = "allow"
+unexpected_cfgs = "allow"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 16
+panic = "abort"
+debug = false
+strip = false
+
+[profile.release.package.cadmpeg-core]
+opt-level = "s"
+
+[profile.release.package.serde_json]
+opt-level = "z"

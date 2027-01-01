@@ -25,12 +25,14 @@ jobs:
         working-directory: cadmpeg
       - run: rustup toolchain install
         working-directory: cadmpeg-readers
+      - run: rustup toolchain install
+        working-directory: cadmpeg-drawings
       # cadmpeg takes an hour or two to build, so what came of it is kept until
       # something it is built from changes. (A tag finds what main kept.)
       - uses: actions/cache@v4
         with:
           path: src/kernels/cadmpeg
-          key: cadmpeg-${{ hashFiles('cadmpeg/**', 'cadmpeg-readers/**', 'scripts/*cadmpeg*', 'src/kernels/cadmpeg-modules.js') }}
+          key: cadmpeg-${{ hashFiles('cadmpeg/**', 'cadmpeg-readers/**', 'cadmpeg-drawings/**', 'scripts/*cadmpeg*', 'src/kernels/cadmpeg-modules.js') }}
       - run: npm ci
       - run: npm run build
       # - run: npm test

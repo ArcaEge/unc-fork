@@ -4,7 +4,7 @@
 import { helpers, workerClient } from '../core/worker-client.js';
 import { cadmpeg } from './cadmpeg.js';
 
-const CALLS = ['write', 'open', 'glance', 'drawn', 'shape', 'picture', 'size'];
+const CALLS = ['write', 'open', 'glance', 'drawing', 'drawn', 'shape', 'picture', 'size'];
 // How much memory the others like a room can take in all, in bytes. (Only some
 // browsers say what there is, and 8 GB is the most that they own up to.)
 const MOST = globalThis.navigator?.deviceMemory >= 8 ? 2 ** 31 : 2 ** 30;
