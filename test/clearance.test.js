@@ -258,6 +258,38 @@ test('colours that only change at some gaps are as right there', () => {
     fine.forEach((area, k) => assert.ok(Math.abs(area - coarse[k]) < area * 0.1, `${steps[k]}: ${area} and ${coarse[k]}`));
 });
 
+test('colours end where the gap does, however coarsely a part is drawn or cut up', async () => {
+    const steps = [-5e-4, 5e-4, 0.0095, 0.0295, 0.0495];
+    const area = (one, from, to) => {
+        const inside = [];
+        for (let t = 0; t < one.gaps.length; t += 3) {
+            const gap = (one.gaps[t] + one.gaps[t + 1] + one.gaps[t + 2]) / 3;
+            if (gap >= from && gap < to) inside.push(...one.points.subarray(t * 3, t * 3 + 9));
+        }
+        return [measure.surfaceArea(Float32Array.from(inside)), inside];
+    };
+    const colours = async (one, two) => {
+        for await (const { found } of measure.clearances([[one], [two]], { within: 0.0495, steps, detail: 0.05 })) return found.close;
+        return null;
+    };
+    // Two round parts, one on top of the other, whose flat sides don't line up.
+    for (const close of await colours(peg(1, { n: 24, low: 0, high: 2 }), peg(1, { n: 19, low: -2, high: 0, turn: 0.1 }))) {
+        assert.equal(area(close, -Infinity, -5e-4)[0], 0, 'nothing overlaps');
+        const [size, touching] = area(close, -5e-4, 5e-4);
+        assert.ok(size > 2.9 && size < 3.16, `they touch over ${size}`);
+        assert.ok(touching.every((v, k) => k % 3 < 2 || Math.abs(v) < 8e-4), 'the walls only touch at their feet');
+        // All else is a band on the wall, as high as the gap is.
+        const [wall] = area(close, 5e-4, Infinity);
+        near(wall, 0.049 * 2 * Math.PI, 0.03);
+    }
+    // A shaft that fills its hole, and comes out of it on both sides.
+    const [shaft] = await colours(peg(0.5, { n: 24 }), block(0.5));
+    const [, touching] = area(shaft, -5e-4, 5e-4);
+    const heights = touching.filter((_, k) => k % 3 === 2).map(Math.abs);
+    near(Math.max(...heights), 0.8, 2e-3);
+    near(measure.surfaceArea(Float32Array.from(touching)), 1.6 * Math.PI, 0.05);
+});
+
 test('a countersink drawn from rim to rim is a cone, not the ball through both rims', () => {
     // From 0.5 to 1 wide over 0.5, and a screw's head 0.01 above it all round.
     const cone = (r0, r1, z0, z1, flip) => { const pieces = strip(ring(24, r0, z0), ring(24, r1, z1)); return flip ? back(pieces) : pieces; };

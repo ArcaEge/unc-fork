@@ -68,7 +68,8 @@ function sameRound(a, b) {
 // - `close`: for each part { points, gaps }, the triangles of it that are
 //   nearer to the other than `within`, or inside it, and the gap at each of
 //   their corners. With `steps`, the gaps where what is drawn of them changes
-//   (such as where a colour ends), they are only as fine as that needs
+//   (such as where a colour ends), they are cut along those, and otherwise only
+//   as fine as that needs
 export function clearance(one, two, { within = 0, steps = [] } = {}) {
     const parts = [];
     try {

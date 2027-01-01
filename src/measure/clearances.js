@@ -8,6 +8,8 @@ import { keeper } from './clearance-keeper.js';
 // How finely what is close is cut up, for so many pairs: a big assembly's would
 // fill the memory otherwise.
 const DETAIL = [[60, 0.4], [300, 0.2], [1500, 0.1], [Infinity, 0.05]];
+// The same where they are cut along steps, which needs fewer pieces to be as right.
+const CUT = [[60, 0.2], [300, 0.1], [1500, 0.05], [Infinity, 0.03]];
 // How long the page is held up at a time where there are no workers, and how
 // long the workers are kept with nothing to do, in milliseconds.
 const BUSY = 30;
@@ -72,7 +74,7 @@ export async function* clearances(parts, { within = 0.03, reach = within, steps 
     const boxes = parts.map(boxOf);
     const pairs = pairsOf(boxes, reach, only);
     if (!pairs.length) return;
-    const options = { within, steps, reach, detail: detail ?? DETAIL.find(([most]) => pairs.length <= most)[1] };
+    const options = { within, steps, reach, detail: detail ?? (steps.length ? CUT : DETAIL).find(([most]) => pairs.length <= most)[1] };
     const left = new Map();
     for (const k of pairs.flat()) left.set(k, (left.get(k) || 0) + 1);
     clearTimeout(idle);

@@ -211,7 +211,7 @@ const { gap, sides, close } = measure.clearance([peg], [plate], { within: 0.03 }
 
 `gap` is the smallest there is, and less than 0 where the parts overlap. `sides` has every side where they face each other, the tightest first: a `flat` one with the `direction` it is on (as seen from the part that is in the other, or else the first), a `round` one for a shaft in its hole, with both `diameters`, and one `curved` one for all else. Each has its `smallest` and `largest` gap and where those are. `close` is for drawing: the triangles of each part that are nearer to the other than `within`, or inside it, with the gap at each corner. Where a curve touches in a point or along a line, the triangles it goes through have a gap of 0. Without `within` it is empty, which takes much less time.
 
-With `steps`, the gaps where what is drawn of `close` changes, such as where a colour ends, it is only cut up as finely as that needs.
+With `steps`, the gaps where what is drawn of `close` changes, such as where a colour ends, it is cut along those, and only cut up as finely as that needs.
 
 `clearances` measures any two of a list of parts that come within `reach` of each other (`within`, if not given) or overlap, in workers where there are any, and gives each as it is found:
 
