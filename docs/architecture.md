@@ -18,6 +18,7 @@ crates/
   wasm/         the functions JavaScript calls; everything above in one module
 cadmpeg/        cadmpeg's writers as modules of their own
 cadmpeg-readers/  cadmpeg's readers, made of a newer cadmpeg
+cadmpeg-drawings/  its reader of DWG drawings, made of a newer one still
 types/          the public API's types, written by hand
 ```
 
@@ -51,8 +52,9 @@ The module takes `sin`, `cos` and the rest from JavaScript, and the code keeps i
 
 - Writing: `export/solids.js` turns a body into a flat list of numbers, `cadmpeg/src/solid.rs` makes a CADIR document of those, and one of cadmpeg's writers makes the file. Change the two together. Most formats are stricter than STEP: `plain.js` gives them a shape for each solid, with fewer kinds of surface, and `seams.js`, `cadmpeg/src/images.rs` and `seam.rs` give FreeCAD and Rhino what they want where a surface meets itself. A body that a writer refuses, or leaves a face out of, is written again with flat faces, so that none is ever missing (`export/cadmpeg.js`).
 - Reading: `cadmpeg-readers/src/read.rs` says what a file holds and meshes a few faces at a time, and `src/formats/cadmpeg/` makes a design of that. A face that can't be meshed is taken from the mesh that the file has of itself, where that says which of its triangles are the face's: those are far coarser, so no other face is. A face needs all of its edges, so one whose curve can't be read gets a line along where its two faces meet (`mend.rs`), for drawing only. CATIA hardly ever says the curve, and an exact one for each edge takes several times as long as all else, so there a file is first read with such lines and only read again, with exact curves, for an export. A big CATIA part also shows within a second or two by the mesh that it has of itself (`glance`), until the exact shape is there. What a reader or the mesher still leaves out is counted, and the page says so beside the file. Where the meshing takes long, up to three more workers help, leaving a core for the page. They don't read the file: each gets a copy of the first one's memory, which is all that a module knows between two calls. A body's exact shape comes as the numbers that `export/kernel-shape.js` takes (`shape.rs`), so it is placed and exported like any other's. cadmpeg is also tried on a SolidWorks or Fusion file that unc's own reader can't draw (`core/instead.js`).
+- Drawings: `cadmpeg-drawings/` has only DWG, which the cadmpeg that the other readers are made of can't read. It uses their source files as they are. Most of a drawing is lines, tens of thousands of them, so `lines.rs` walks through its blocks itself and gives each layer's in one piece. To move the other readers on to the same cadmpeg, check every format again and then make the two folders one.
 
-`scripts/build-cadmpeg.mjs` says which commits of cadmpeg are built, and `patches/` in each folder has what is changed in it. In both:
+`scripts/build-cadmpeg.mjs` says which commits of cadmpeg are built, and `patches/` in each folder has what is changed in it. In all three:
 
 
 - `no-json.patch`: the JSON reader for every kind of record, half of a module's size, is left out, and no checksum is made of what is read
@@ -69,6 +71,10 @@ In `cadmpeg-readers/`:
 - `long-strips.patch`: how faces are meshed. A long thin face, such as a thread's or a spring's, is cut across from one side to the other: cut into ears it took tens of seconds and came out folded. A circle has as many sides as the angle asks for, at any size. A spline that turns sharply in one place doesn't make the whole face that fine, and one that is folded has a line of the mesh along each fold. A face that is only a line isn't counted as missing, and one whose outline runs backwards on a surface with ends, as a tube has, is what is inside of the outline and not all the rest. An edge that is a line of points is taken as it is, and may be a little off its faces
 - `catia-many-bodies.patch`: what the bodies of a CATIA file share isn't read again for each, and in a file of many thousands of faces no edge is compared with every surface or every other edge. While a file is only read to be drawn, `mend.rs` gives its edges their lines, and what only matters to an exact shape is left out; `shown` gives just the file's own mesh
 - `creo-loops.patch`: which of a Creo face's loops goes round it isn't always certain, and such faces were left out. The one that reaches widest is taken
+
+In `cadmpeg-drawings/`:
+
+- `dwg-links.patch`: in a DWG from before AutoCAD 2004, a thing can say that the next is simply the one with the next number. That was taken as there being none, and lines of many points ended after the first
 
 ## Workers
 

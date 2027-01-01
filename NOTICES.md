@@ -32,7 +32,7 @@ unc is GPL-3.0 (see LICENSE). These parts came from elsewhere.
 > OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 > SOFTWARE.
 
-**cadmpeg** (compiled into the modules in `src/kernels/cadmpeg/`, with the changes in `cadmpeg/patches/`), Apache License 2.0, https://github.com/cadmpeg/cadmpeg. Its licence, and those of the crates it is built with, are in `src/kernels/cadmpeg/licences.txt`, which the build writes.
+**cadmpeg** (compiled into the modules in `src/kernels/cadmpeg/`, with the changes in the `patches/` of `cadmpeg/`, `cadmpeg-readers/` and `cadmpeg-drawings/`), Apache License 2.0, https://github.com/cadmpeg/cadmpeg. Its licence, and those of the crates it is built with, are in `src/kernels/cadmpeg/licences.txt`, which the build writes.
 
 **fzstd** (a dependency, licence in its own package), MIT, Copyright (c) 2020 Arjun Barrett.
 
@@ -41,5 +41,7 @@ unc is GPL-3.0 (see LICENSE). These parts came from elsewhere.
 **SolidWorks' sketches** (`src/formats/solidworks/sketches.js` and the sketches in `docs/formats/solidworks.md`): how a sketch's records are laid out was first read in the format notes of the [cadmpeg](https://github.com/cadmpeg/cadmpeg) project (`docs/formats/sldprt.md`, CC BY 4.0), then checked on files and written here in other words. None of its code is used.
 
 **FreeCAD's material list** (`src/formats/freecad/materials.js`): names and densities from the material cards in the FreeCAD repository.
+
+**JT** (`src/formats/jt/`): the data structures of the JT format are those of Siemens' "JT File Format Reference Version 10.0", © Siemens Product Lifecycle Management Software Inc., whose terms let software read and show JT files. What differs in versions 8 and 9 was checked against [FerroJT](https://github.com/jriegel/FerroJT) (MIT or Apache-2.0). None of its code is used. JT is a trademark of Siemens.
 
 **occt-import-js** isn't part of the package. It is OpenCascade compiled to WebAssembly, LGPL-2.1, and is fetched from `occtBase` when a FreeCAD, STEP, IGES or BREP file is opened.

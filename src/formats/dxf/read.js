@@ -1,6 +1,7 @@
 // DXF drawings: each layer's outlines.
 
 import { design } from '../../core/bodies.js';
+import { readable } from '../../core/ink.js';
 
 // A 2D drawing (a laser-cut or CNC outline, mostly) from a DXF, text or
 // binary: each layer's lines, polylines, circles, arcs, ellipses and splines,
@@ -372,16 +373,6 @@ function aciColour(n) {
     };
     return (Math.round(f(5) * 255) << 16) | (Math.round(f(3) * 255) << 8) | Math.round(f(1) * 255);
 }
-// A colour dark enough to see on the viewer's pale grid; white and pale
-// yellow lines would vanish.
-function readable(colour) {
-    const r = colour >> 16 & 255; const g = colour >> 8 & 255; const b = colour & 255;
-    const light = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
-    if (light <= 0.62) return colour;
-    const k = 0.62 / light;
-    return (Math.round(r * k) << 16) | (Math.round(g * k) << 8) | Math.round(b * k);
-}
-
 // A HATCH's boundary loops as lists of 2D points, read in order: each loop
 // is a polyline (with bulges) or a run of edges (lines, arcs, elliptic arcs
 // and splines). A clockwise arc or elliptic arc stores its angles mirrored.

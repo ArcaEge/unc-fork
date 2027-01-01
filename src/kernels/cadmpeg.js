@@ -116,6 +116,14 @@ function answering(module, held = null) {
             const [contents] = call('glance', bytes, formats);
             return contents.length ? JSON.parse(text.decode(contents)) : null;
         },
+        // Opens a drawing and gives what cadmpeg-drawings/src/lib.rs says it
+        // holds, each of its layers with its `lines` and `lineStarts`.
+        drawing(bytes, format) {
+            const [about, ...lists] = call('drawing', bytes, format);
+            const contents = JSON.parse(text.decode(about));
+            for (const [k, layer] of contents.layers.entries()) Object.assign(layer, { lines: new Float32Array(lists[k * 2].buffer), lineStarts: new Uint32Array(lists[k * 2 + 1].buffer) });
+            return contents;
+        },
         // The k-th thing to draw of the open file: its faces from one to
         // before another, or with neither the file's own mesh of it.
         drawn: (k, from = 0, to = 0) => drawnFrom(call('mesh', k, from, to)),

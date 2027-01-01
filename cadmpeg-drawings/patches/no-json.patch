@@ -1,0 +1,171 @@
+diff --git a/crates/cadmpeg-check/src/draft.rs b/crates/cadmpeg-check/src/draft.rs
+index 33fdd3cd14..5925dde62d 100644
+--- a/crates/cadmpeg-check/src/draft.rs
++++ b/crates/cadmpeg-check/src/draft.rs
+@@ -792,7 +792,12 @@ impl<'ctx, D: BorrowMut<CadIr>> CommitSession<'ctx, D> {
+         let reuse =
+             allowed == crate::validate::admit::ANNOTATED_DRAFT && candidate.native.is_empty();
+         let (mut state, unused) = match self.state.admission.take() {
+-            Some(state) if reuse && state.annotations_admitted => (Some(state), None),
++            // (With whole records, what is said about their fields isn't checked.)
++            Some(state)
++                if reuse && (cadmpeg_ir::WHOLE_RECORDS || state.annotations_admitted) =>
++            {
++                (Some(state), None)
++            }
+             other => (None, other),
+         };
+         if let Some(admitted) = &mut state {
+@@ -838,10 +843,13 @@ impl<'ctx, D: BorrowMut<CadIr>> CommitSession<'ctx, D> {
+             )?,
+             None => None,
+         };
++        // (With whole records, what is wrong with the candidate by itself is
++        // enough to refuse it.)
+         let local = local.filter(|result| {
+-            result
+-                .as_ref()
+-                .is_ok_and(cadmpeg_ir::report::check::ValidationReport::is_ok)
++            cadmpeg_ir::WHOLE_RECORDS
++                || result
++                    .as_ref()
++                    .is_ok_and(cadmpeg_ir::report::check::ValidationReport::is_ok)
+         });
+         let is_local = local.is_some();
+         let result = self.try_append(
+diff --git a/crates/cadmpeg-check/src/validate/annotations_native.rs b/crates/cadmpeg-check/src/validate/annotations_native.rs
+index 9cef91bbb5..2ceef8e58c 100644
+--- a/crates/cadmpeg-check/src/validate/annotations_native.rs
++++ b/crates/cadmpeg-check/src/validate/annotations_native.rs
+@@ -167,6 +167,10 @@ pub(super) fn check_annotations(
+     all_ids: &dyn IdentitySet,
+     findings: &mut Vec<Finding>,
+ ) -> Result<(), CodecError> {
++    // (What a record's fields are takes the JSON writer of every kind of them.)
++    if cadmpeg_ir::WHOLE_RECORDS {
++        return Ok(());
++    }
+     let mut has_wanted = false;
+     let mut wanted = BorrowedIdentities::build(|add| {
+         for (key, note) in annotations.exactness() {
+diff --git a/crates/cadmpeg-ir/Cargo.toml b/crates/cadmpeg-ir/Cargo.toml
+index b52ecbeae7..911a16cf95 100644
+--- a/crates/cadmpeg-ir/Cargo.toml
++++ b/crates/cadmpeg-ir/Cargo.toml
+@@ -14,6 +14,8 @@ keywords = ["cad", "brep", "geometry", "transcoding", "provenance"]
+ categories = ["data-structures", "encoding", "graphics"]
+ 
+ [features]
++# A record that can only be kept in part is dropped.
++whole-records = []
+ # `schema` builds the `JsonSchema` derives and `cadir_json_schema()`. No
+ # dependent enables it: schema readers use `CADIR_JSON_SCHEMA` and
+ # `DECODE_SIDECAR_JSON_SCHEMA`, the committed `schema/*.json`. The CI
+diff --git a/crates/cadmpeg-ir/src/arenas.rs b/crates/cadmpeg-ir/src/arenas.rs
+index 9891b6ca58..50f3c181e7 100644
+--- a/crates/cadmpeg-ir/src/arenas.rs
++++ b/crates/cadmpeg-ir/src/arenas.rs
+@@ -196,6 +196,9 @@ fn keys<'k>(
+ }
+ 
+ pub(crate) fn record_text<T: Serialize>(copies: &[T]) -> String {
++    if crate::WHOLE_RECORDS {
++        return "{}".to_owned();
++    }
+     fn text<U: Serialize + ?Sized>(value: &U) -> String {
+         crate::hash::finite_json::to_compact_canonical_json_string(value).unwrap_or_else(|_| {
+             crate::hash::finite_json::to_json_value(value)
+diff --git a/crates/cadmpeg-ir/src/codec.rs b/crates/cadmpeg-ir/src/codec.rs
+index 25a26c7643..6a1311be03 100644
+--- a/crates/cadmpeg-ir/src/codec.rs
++++ b/crates/cadmpeg-ir/src/codec.rs
+@@ -548,6 +548,10 @@ impl DecodeResult {
+         format: FormatId,
+         content: ContentDigest,
+     ) -> Result<(), CodecError> {
++        // (Nothing is written of what is only looked at.)
++        if crate::WHOLE_RECORDS {
++            return Ok(());
++        }
+         let policy = DecodePolicy {
+             limits: ResourceLimits {
+                 max_recursion_depth: ctx
+diff --git a/crates/cadmpeg-ir/src/document.rs b/crates/cadmpeg-ir/src/document.rs
+index ff96e1afea..5f4faa4266 100644
+--- a/crates/cadmpeg-ir/src/document.rs
++++ b/crates/cadmpeg-ir/src/document.rs
+@@ -717,6 +717,10 @@ macro_rules! declare_document_arenas {
+                 id: &str,
+                 rewrite: &mut dyn FnMut(&mut serde_json::Value) -> bool,
+             ) -> bool {
++                // (It takes the JSON reader and writer of every kind of record.)
++                if crate::WHOLE_RECORDS {
++                    return false;
++                }
+                 let crate::arenas::Arena::Home { home, field } = arena else {
+                     return false;
+                 };
+diff --git a/crates/cadmpeg-ir/src/give_up.rs b/crates/cadmpeg-ir/src/give_up.rs
+index 6adffb9f2b..ff36116ae0 100644
+--- a/crates/cadmpeg-ir/src/give_up.rs
++++ b/crates/cadmpeg-ir/src/give_up.rs
+@@ -617,6 +617,9 @@ pub(crate) fn seeds_past_bounds(
+ /// expression of which nothing is read, and returns the seeds whose records
+ /// it restated. The arenas are in identity order.
+ pub(crate) fn restate_past_the_bound(ir: &mut CadIr, seeds: &[Seed]) -> Vec<Seed> {
++    if crate::WHOLE_RECORDS {
++        return Vec::new();
++    }
+     let Some(schema) = Schema::cadir() else {
+         return Vec::new();
+     };
+@@ -784,6 +787,9 @@ fn unstate(
+ }
+ 
+ fn state_stand_in(ir: &mut CadIr, seed: &Seed) -> Option<(usize, BTreeSet<String>)> {
++    if crate::WHOLE_RECORDS {
++        return None;
++    }
+     let arena = seed.arena.to_string();
+     let fitted = construction_states_a_fit(ir, seed);
+     let mut stated = None;
+@@ -2292,6 +2298,9 @@ fn placement_lost(placement: &crate::pmi::Placement, lost: &BTreeSet<&str>) -> b
+ /// in the partial forms of its values (§3.3), and returns whether it names
+ /// none of them after.
+ fn restate(ir: &mut CadIr, holder: &Holder, gone: &BTreeSet<String>) -> bool {
++    if crate::WHOLE_RECORDS {
++        return false;
++    }
+     let Arena::Home { home, field } = &holder.arena else {
+         return false;
+     };
+diff --git a/crates/cadmpeg-ir/src/give_up/outside.rs b/crates/cadmpeg-ir/src/give_up/outside.rs
+index d4b44329ac..a6f53a3e55 100644
+--- a/crates/cadmpeg-ir/src/give_up/outside.rs
++++ b/crates/cadmpeg-ir/src/give_up/outside.rs
+@@ -25,6 +25,10 @@ pub(crate) fn unstate_outside(
+     ir: &mut crate::document::CadIr,
+     outside: &BTreeMap<Outside, Bound>,
+ ) -> Result<Vec<Unstated>, cadmpeg_core::CodecError> {
++    // (Such a value is kept.)
++    if crate::WHOLE_RECORDS {
++        return Ok(Vec::new());
++    }
+     let mut unstated = Vec::new();
+     let mut fields = Vec::new();
+     let mut names = None;
+diff --git a/crates/cadmpeg-ir/src/lib.rs b/crates/cadmpeg-ir/src/lib.rs
+index e7764c1d8d..e71944d880 100644
+--- a/crates/cadmpeg-ir/src/lib.rs
++++ b/crates/cadmpeg-ir/src/lib.rs
+@@ -25,6 +25,10 @@
+ 
+ extern crate self as cadmpeg_ir;
+ 
++/// Whether a record that can only be kept in part is dropped. To change one takes
++/// the JSON reader and writer of every kind of record, half of what is built.
++pub const WHOLE_RECORDS: bool = cfg!(feature = "whole-records");
++
+ #[macro_use]
+ mod identity_rewrite;
+ 

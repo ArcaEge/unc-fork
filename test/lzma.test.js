@@ -1,7 +1,8 @@
-// LZMA inside a zip, which 7-Zip can use.
+// LZMA inside a zip, which 7-Zip can use, and xz, which JT files have in them.
 
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { unxz } from '../src/core/lzma.js';
 import { unzipEntry } from '../src/core/zip.js';
 
 // The same made-up bytes twice, packed with the usual settings and with others:
@@ -36,4 +37,16 @@ test('says when LZMA data is damaged', async () => {
 
 test('names a compression it has no reader for', async () => {
     await assert.rejects(unzipEntry({ method: 12, raw: new Uint8Array(1), size: 1 }), { message: /bzip2.*unzip it first/ });
+});
+
+// The squares up to 399's, each with a word after it, packed by xz.
+const XZ = '/Td6WFoAAATm1rRGAgAhARYAAAB0L+Wj4BDwA4ldABgICobR0FG7Qd8K2DcuuBQGjgEcnQOU2fjR7ENsGkwYpdaDgj35ldIWl3vtCK+v1oxRobZNquG1nJT0UWB18DKiqUdgvK1C4MX95gbL9rhhXTEvWtxAAxxHWnQiKz5E7jKUvCveuC5vX3XFLM2RECuWe+Dp7IbfEROZSaqY3uDWuIebN0UQqDIXusuRmUi8OSyq+lKH6/DbZ4LLbmefd/weVpJzO5/r7PcfF7G5u4wf/AWODSw2/68f6xBPbEy/5yMCQpfAGfdN+X4rNmotFFTfN9Slg6L64dKzg1TAUL0ikc9NNS6bmlIfp/XKHHV0NCsjRyS9AgvUAFIgEJa5C3q0I38cxh0V70lZY1SQ5vZj1uHBWXFFkE7lZUnxjBQBmM5CygQHlt7qltsNl4yQymEp0Tc7YgXPapWrN084BxjcoP8+pCVFjTWCghhSQfH8Q55QQobFVQu+rMdrYoC77heaJ6dPP9KWM98sr8WIWWsJjyQXSu4HQfdzsIW5kCd3vW7336sICRNA0Aley4T6asRV7UEEmr5apI1Wp8HWHTMDdlVIIAWnLg+JINSfN7fgafk9OLMJY50Zu2WaugXUagRPfdFd6ZuUYlIeqaBHK+XiYueim/YcfYRsxxbaGL1RZPbrBWLT1DvV4M6ILJFb/skbmx65sRqt82nYYZ7lNVkXqnYgW8wKHesXf45SIn3ihw9O0IiZYCwSTqGTT0AIUqKlWf3KyK316vKg/b1a5aKoEvCQqFrl+jH08o2YUrJlTILT0VOX0Diu177WMd5Q7mkJGv2ex6Ui5sIGg/MZOVem1wZQdU1uXwd/i8fF5cJ3bE90P2eTWZEU1v89OtLIWS7nq4mBtvnu6NajV9MCFGtd9DMj6Xg/r9WYtB6kIPLJOYe38Wx8g37auGv6E4woCQxqmyI8aQU8RhRvBLd+gXs1PwiVpTBfyfdE9HFI9qkFrEiwqZ471fx/KJOPSIxCTtS4upXrKuV4cdRCk9RWPno5/tuFDugRWTFOyovvJxpnI9bQp5QVXwMflt9XwE6v4l5M7Z/pgWvpgf1XaDB8fCSz80TtDMuhWz0Up4qtrO0skUUe5G0otwBnn2GMfjSeME3dJwA7fnQ/i4a/6QVgpxV6qEHGI1MDRpimvGzMVuuSdQ39Bpi4y0FW3Oj8WzrcZ+y4wkBEjSslLE9Il7wYu+bUo3hL/PyYFV4AAAAAAPtSSnwxTTNZAAGlB/EhAACF1fE/scRn+wIAAAAABFla';
+
+test('unpacks an .xz', async () => {
+    const packed = Uint8Array.from(atob(XZ), (c) => c.charCodeAt(0));
+    const wanted = Array.from({ length: 400 }, (_, k) => `${k * k} pegs\n`).join('');
+    assert.equal(new TextDecoder().decode(await unxz(packed, 1e6)), wanted);
+    await assert.rejects(unxz(packed, 100), /damaged/);
+    await assert.rejects(unxz(packed.subarray(0, 300), 1e6), /damaged/);
+    await assert.rejects(unxz(packed.fill(255, 100, 140), 1e6));
 });

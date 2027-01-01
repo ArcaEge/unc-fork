@@ -27,6 +27,7 @@ Commits have Arca as author and committer (`git log --author=Arca -1` shows the 
 - `crates/`: the Rust; `crates/wasm` is what JavaScript calls
 - `cadmpeg/`: cadmpeg as modules of its own, for most exports
 - `cadmpeg-readers/`: the same of a newer cadmpeg, for other CAD programs' files
+- `cadmpeg-drawings/`: the same of a newer one still, for DWG
 - `types/`: the public types, written by hand
 - `docs/architecture.md` explains how these fit together
 

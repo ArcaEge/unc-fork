@@ -6,3 +6,4 @@ src/kernels/unc.wasm
 src/kernels/cadmpeg/
 cadmpeg/source/
 cadmpeg-readers/source/
+cadmpeg-drawings/source/
