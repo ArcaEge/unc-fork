@@ -6,6 +6,8 @@
 # are made of changes. Then only those it changes are built. (A tag finds what
 # main kept, but main can't find what a pull request did, so a pull request only
 # checks that they would compile.)
+#
+# Hack Club's repo runs on Depot's machines. A fork has none, so it runs on GitHub's.
 name: Build
 
 on:
@@ -20,7 +22,7 @@ permissions:
 jobs:
   # Which of cadmpeg's modules there are to build (scripts/build-cadmpeg.mjs).
   plan:
-    runs-on: ubuntu-latest
+    runs-on: ${{ github.repository_owner == 'hackclub' && 'depot-ubuntu-latest' || 'ubuntu-latest' }}
     outputs:
       modules: ${{ steps.list.outputs.modules }}
       all: ${{ steps.list.outputs.all }}
@@ -46,7 +48,7 @@ jobs:
     needs: plan
     if: github.event_name != 'pull_request' && needs.plan.outputs.modules != '[]'
     name: ${{ matrix.name }}
-    runs-on: ubuntu-latest
+    runs-on: ${{ github.repository_owner == 'hackclub' && 'depot-ubuntu-24.04-8' || 'ubuntu-latest' }}
     strategy:
       # Where one fails, the others are still kept for the next run.
       fail-fast: false
@@ -77,7 +79,7 @@ jobs:
   check:
     needs: plan
     if: github.event_name == 'pull_request' && needs.plan.outputs.modules != '[]'
-    runs-on: ubuntu-latest
+    runs-on: ${{ github.repository_owner == 'hackclub' && 'depot-ubuntu-24.04-8' || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -91,7 +93,7 @@ jobs:
     needs: [plan, module]
     # (A job whose needs were skipped is too, unless it says otherwise.)
     if: ${{ !failure() && !cancelled() && (github.event_name != 'pull_request' || needs.plan.outputs.modules == '[]') }}
-    runs-on: ubuntu-latest
+    runs-on: ${{ github.repository_owner == 'hackclub' && 'depot-ubuntu-24.04-8' || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -135,6 +137,7 @@ jobs:
   publish:
     if: ${{ !cancelled() && needs.package.result == 'success' && startsWith(github.ref, 'refs/tags/v') }}
     needs: package
+    # npm only gives a package its provenance from GitHub's own runners.
     runs-on: ubuntu-latest
     permissions:
       # npm trusts this workflow by the identity GitHub gives it, so there is
