@@ -1,5 +1,5 @@
 diff --git a/crates/cadmpeg-tessellate/src/boundary.rs b/crates/cadmpeg-tessellate/src/boundary.rs
-index f94dc270d8..5930228c86 100644
+index f94dc270d8..89fda16f4b 100644
 --- a/crates/cadmpeg-tessellate/src/boundary.rs
 +++ b/crates/cadmpeg-tessellate/src/boundary.rs
 @@ -31,6 +31,7 @@ use crate::surface::Carrier;
@@ -10,7 +10,16 @@ index f94dc270d8..5930228c86 100644
  const MAX_SEEDS: usize = 256;
  const ZERO_AREA_RATIO: f64 = 1e-9;
  // resource-cap: MAX_DEPTH = N
-@@ -425,8 +426,40 @@ impl Sampler<'_, '_> {
+@@ -63,6 +64,8 @@ pub(crate) type Sampled = Result<Arc<EdgeSamples>, Refusal>;
+ #[derive(Debug, Default)]
+ pub(crate) struct EdgeCache {
+     edges: HashMap<String, Sampled>,
++    /// What is found of the faces' surfaces beside them.
++    pub(crate) grids: crate::surface::Grids,
+ }
+ 
+ impl EdgeCache {
+@@ -425,8 +428,40 @@ impl Sampler<'_, '_> {
                  refinement_exhausted: exhausted,
              });
          }
@@ -52,7 +61,7 @@ index f94dc270d8..5930228c86 100644
              Some(SolvedCurveGeometry::Circle(_) | SolvedCurveGeometry::Ellipse(_)) => {
                  ceil_count(span.abs() / (TAU / 8.0)).ok_or_else(|| {
                      Refusal::new(format!("the edge {} has an unbounded range", edge.id))
-@@ -447,11 +480,40 @@ impl Sampler<'_, '_> {
+@@ -447,11 +482,40 @@ impl Sampler<'_, '_> {
          let mut params = vec![low];
          let mut points = vec![start];
          let mut exhausted = false;
@@ -98,7 +107,7 @@ index f94dc270d8..5930228c86 100644
              self.bisect(
                  &point,
                  (from, a),
-@@ -465,8 +527,10 @@ impl Sampler<'_, '_> {
+@@ -465,8 +529,10 @@ impl Sampler<'_, '_> {
                      edge.id
                  )));
              }
@@ -110,7 +119,7 @@ index f94dc270d8..5930228c86 100644
              let middle = low + span / 2.0;
              params.insert(1, middle);
              points.insert(1, point(middle)?);
-@@ -497,7 +561,13 @@ impl Sampler<'_, '_> {
+@@ -497,7 +563,13 @@ impl Sampler<'_, '_> {
          let (first, second) = (sub(on, a.1), sub(b.1, on));
          let floor = TURN_LENGTH_RATIO * self.chord;
          let (a2, b2) = (dot(first, first), dot(second, second));
@@ -261,7 +270,7 @@ index 40f72b28f4..e21767e77a 100644
      holes.iter().flatten().any(|node| {
          (0..2).any(|axis| {
 diff --git a/crates/cadmpeg-tessellate/src/face.rs b/crates/cadmpeg-tessellate/src/face.rs
-index 4867bdd049..9fdaf03320 100644
+index 4867bdd049..efe58b0caf 100644
 --- a/crates/cadmpeg-tessellate/src/face.rs
 +++ b/crates/cadmpeg-tessellate/src/face.rs
 @@ -22,9 +22,12 @@ use cadmpeg_core::decode::WorkBudget;
@@ -277,17 +286,18 @@ index 4867bdd049..9fdaf03320 100644
  
  /// One coedge of a face in the face's parameter plane, in traversal order.
  #[derive(Debug, Clone, PartialEq)]
-@@ -147,7 +150,8 @@ pub(crate) fn tessellate_within(
+@@ -147,7 +150,9 @@ pub(crate) fn tessellate_within(
          .faces(face_id.as_str(), StandardIndex)
          .ok_or_else(|| Refusal::new(format!("the face {face_id} is not in the model")))?;
      let work = WorkBudget::new(limit);
 -    let carrier = Carrier::new(index, &work, scope.admission, &face.surface)?;
 +    let mut carrier = Carrier::new(index, &work, scope.admission, &face.surface)?;
 +    carrier.slack = options.chord * SLACK_RATIO;
++    carrier.shared = Some(&scope.edges.grids);
      let sense = if face.sense == Sense::Reversed {
          -1.0
      } else {
-@@ -187,6 +191,7 @@ pub(crate) fn tessellate_within(
+@@ -187,6 +192,7 @@ pub(crate) fn tessellate_within(
      let mut fixed = Vec::new();
      let mut facets = Vec::new();
      for region in regions {
@@ -295,7 +305,7 @@ index 4867bdd049..9fdaf03320 100644
          let mut rings_by_index = Vec::new();
          for nodes in std::iter::once(&region.outer).chain(&region.holes) {
              let start = mesh.uv.len();
-@@ -235,6 +240,30 @@ pub(crate) fn tessellate_within(
+@@ -235,6 +241,30 @@ pub(crate) fn tessellate_within(
                  continue;
              }
          }
@@ -326,7 +336,7 @@ index 4867bdd049..9fdaf03320 100644
          let triangles = triangulate(Rings {
              points: &mesh.uv,
              outer,
-@@ -259,11 +288,21 @@ pub(crate) fn tessellate_within(
+@@ -259,11 +289,21 @@ pub(crate) fn tessellate_within(
      }
      let mut refinement_exhausted =
          !structured && !planar && mesh.refine(&carrier, &limits, grid.as_ref())?;
@@ -353,7 +363,7 @@ index 4867bdd049..9fdaf03320 100644
      }
      if (work.exhausted() || work.remaining() == 0) && mesh.folded_share() > FOLDED_SHARE {
          return Err(Refusal::new(
-@@ -353,7 +392,12 @@ fn cone_fan(
+@@ -353,7 +393,12 @@ fn cone_fan(
          };
          if (b[0] - a[0]) * (apex - level) <= 0.0
              || (b[0] - a[0]).abs() > std::f64::consts::PI
@@ -367,7 +377,7 @@ index 4867bdd049..9fdaf03320 100644
              || crate::plane::distance(middle, crate::plane::mid3(mesh.points[i], mesh.points[j]))
                  > options.chord
          {
-@@ -483,7 +527,7 @@ fn torus_strip(
+@@ -483,7 +528,7 @@ fn torus_strip(
      let initial_rows = if curv_v > 0.0 && options.chord > 0.0 && options.angle > 0.0 {
          let allowed = (8.0 * options.chord / curv_v)
              .sqrt()
@@ -376,7 +386,7 @@ index 4867bdd049..9fdaf03320 100644
              .min(length_v);
          crate::count::ceil_count(length_v / allowed)
              .unwrap_or(1)
-@@ -648,7 +692,8 @@ fn torus_strip(
+@@ -648,7 +693,8 @@ fn torus_strip(
                      ok = false;
                      break;
                  };
@@ -386,7 +396,7 @@ index 4867bdd049..9fdaf03320 100644
                      ok = false;
                      break;
                  }
-@@ -764,7 +809,7 @@ fn layout<'ir>(
+@@ -764,7 +810,7 @@ fn layout<'ir>(
          .map(|traced| ring(traced, left))
          .collect();
      if let Some(outer) = declared_outer.and_then(|at| rings.get(at)) {
@@ -395,7 +405,7 @@ index 4867bdd049..9fdaf03320 100644
              return Err(Refusal::misoriented(
                  "the declared outer loop runs clockwise around the face",
              ));
-@@ -773,6 +818,38 @@ fn layout<'ir>(
+@@ -773,6 +819,38 @@ fn layout<'ir>(
      Ok((traced_loops, regions(rings, &frame)?))
  }
  
@@ -780,10 +790,18 @@ index 68bea8e1fb..b5fc30e7a9 100644
  #[cfg(test)]
  mod tests;
 diff --git a/crates/cadmpeg-tessellate/src/surface.rs b/crates/cadmpeg-tessellate/src/surface.rs
-index 9565acb479..6999b5472b 100644
+index 9565acb479..c7ddd3fde7 100644
 --- a/crates/cadmpeg-tessellate/src/surface.rs
 +++ b/crates/cadmpeg-tessellate/src/surface.rs
-@@ -42,6 +42,8 @@ const PROJECTION_TRIALS: usize = 8;
+@@ -6,6 +6,7 @@ use cadmpeg_ir::math::portable::Portable;
+ use std::cell::RefCell;
+ use std::collections::HashMap;
+ use std::f64::consts::{FRAC_PI_2, TAU};
++use std::sync::{Arc, Mutex};
+ 
+ use cadmpeg_core::decode::WorkBudget;
+ use cadmpeg_ir::compare::floats_agree;
+@@ -42,6 +43,8 @@ const PROJECTION_TRIALS: usize = 8;
  const SEED_GRID: u8 = 16;
  const CURVATURE_STEP: f64 = 1e-3;
  const SINGULAR_RATIO: f64 = 1e-9;
@@ -792,7 +810,7 @@ index 9565acb479..6999b5472b 100644
  
  pub(crate) struct VertexSample {
      pub(crate) point: Point3,
-@@ -49,6 +51,19 @@ pub(crate) struct VertexSample {
+@@ -49,6 +52,19 @@ pub(crate) struct VertexSample {
      pub(crate) scales: [f64; 2],
  }
  
@@ -812,12 +830,35 @@ index 9565acb479..6999b5472b 100644
  fn rigid_basis(geometry: &SolvedSurfaceGeometry) -> Option<&SolvedSurfaceGeometry> {
      match geometry {
          SolvedSurfaceGeometry::Transformed(p) if p.transform().is_proper_rigid() => {
-@@ -59,6 +74,20 @@ fn rigid_basis(geometry: &SolvedSurfaceGeometry) -> Option<&SolvedSurfaceGeometr
+@@ -59,6 +75,43 @@ fn rigid_basis(geometry: &SolvedSurfaceGeometry) -> Option<&SolvedSurfaceGeometr
      }
  }
  
 +/// Points on a surface over even steps of a part of its parameters.
-+type PointsOn = (u8, [[f64; 2]; 2], Vec<(Uv, Point3)>);
++type PointsOn = (u8, [[f64; 2]; 2], Arc<Vec<(Uv, Point3)>>);
++
++/// The same of a model's surfaces, by their ids and how many steps there are: the
++/// flank of a thread or a knurl can be that of hundreds of faces.
++#[derive(Debug, Default)]
++pub(crate) struct Grids(Mutex<HashMap<(String, u8), PointsOn>>);
++
++impl Grids {
++    /// How many are kept. (The larger ones take 170 KB each.)
++    const MOST: usize = 256;
++
++    fn known(&self, surface: &SurfaceId, steps: u8, domain: [[f64; 2]; 2]) -> Option<PointsOn> {
++        let grids = self.0.lock().ok()?;
++        grids.get(&(surface.as_str().to_owned(), steps)).filter(|grid| grid.1 == domain).cloned()
++    }
++
++    fn keep(&self, surface: &SurfaceId, grid: &PointsOn) {
++        if let Ok(mut grids) = self.0.lock() {
++            if grids.len() < Self::MOST {
++                grids.insert((surface.as_str().to_owned(), grid.0), grid.clone());
++            }
++        }
++    }
++}
 +
 +fn nearest_of(points: &[(Uv, Point3)], point: Point3) -> Option<Uv> {
 +    let mut best: Option<(f64, Uv)> = None;
@@ -833,7 +874,7 @@ index 9565acb479..6999b5472b 100644
  pub(crate) struct Carrier<'t, 'ir> {
      pub(crate) index: &'t ModelIndex<'ir>,
      pub(crate) work: &'t WorkBudget,
-@@ -69,9 +98,16 @@ pub(crate) struct Carrier<'t, 'ir> {
+@@ -69,9 +122,18 @@ pub(crate) struct Carrier<'t, 'ir> {
      pub(crate) periods: [Option<f64>; 2],
      pub(crate) domain: Option<[[f64; 2]; 2]>,
      pub(crate) size: f64,
@@ -842,6 +883,8 @@ index 9565acb479..6999b5472b 100644
 +    /// is always a little off.)
 +    pub(crate) slack: f64,
 +    grids: RefCell<Vec<PointsOn>>,
++    /// Those that other faces of the surface found.
++    pub(crate) shared: Option<&'t Grids>,
      pub(crate) normal_sign: f64,
      pub(crate) apex: Option<f64>,
      pub(crate) pole_circles: Vec<f64>,
@@ -850,12 +893,13 @@ index 9565acb479..6999b5472b 100644
      sweep: Option<(SweptSurface<'ir>, [f64; 2])>,
      vertex_blend: Option<&'ir cadmpeg_ir::geometry::surface_payloads::VertexBlendSurfacePayload>,
      points: RefCell<HashMap<[u64; 2], Option<Point3>, FastBuildHasher>>,
-@@ -147,9 +183,12 @@ impl<'t, 'ir> Carrier<'t, 'ir> {
+@@ -147,9 +209,13 @@ impl<'t, 'ir> Carrier<'t, 'ir> {
              periods: [None, None],
              domain: None,
              size: 1.0,
 +            slack: 0.0,
 +            grids: RefCell::default(),
++            shared: None,
              normal_sign: 1.0,
              apex: None,
              pole_circles: Vec::new(),
@@ -863,7 +907,7 @@ index 9565acb479..6999b5472b 100644
              sweep: None,
              vertex_blend: None,
              points: RefCell::new(HashMap::default()),
-@@ -264,6 +303,7 @@ impl<'t, 'ir> Carrier<'t, 'ir> {
+@@ -264,6 +330,7 @@ impl<'t, 'ir> Carrier<'t, 'ir> {
          }
          if let Some(SolvedSurfaceGeometry::Nurbs(nurbs)) = solved.map(basis) {
              carrier.detect_closure(nurbs)?;
@@ -871,7 +915,7 @@ index 9565acb479..6999b5472b 100644
          }
          Ok(carrier)
      }
-@@ -297,6 +337,48 @@ impl<'t, 'ir> Carrier<'t, 'ir> {
+@@ -297,6 +364,48 @@ impl<'t, 'ir> Carrier<'t, 'ir> {
          Ok(())
      }
  
@@ -920,7 +964,7 @@ index 9565acb479..6999b5472b 100644
      pub(crate) fn planar(&self) -> bool {
          matches!(
              self.solved.map(basis),
-@@ -304,6 +386,13 @@ impl<'t, 'ir> Carrier<'t, 'ir> {
+@@ -304,6 +413,13 @@ impl<'t, 'ir> Carrier<'t, 'ir> {
          )
      }
  
@@ -934,7 +978,7 @@ index 9565acb479..6999b5472b 100644
      fn in_domain(&self, uv: Uv) -> Uv {
          let (Some(SolvedSurfaceGeometry::Nurbs(_)), Some(domain)) =
              (self.solved.map(basis), self.domain)
-@@ -407,7 +496,9 @@ impl<'t, 'ir> Carrier<'t, 'ir> {
+@@ -407,7 +523,9 @@ impl<'t, 'ir> Carrier<'t, 'ir> {
          boundary: Option<Point3>,
      ) -> Result<Option<VertexSample>, Refusal> {
          if let Some(p) = self.partials(uv)? {
@@ -945,7 +989,7 @@ index 9565acb479..6999b5472b 100644
                  None
              } else {
                  crate::plane::unit(cross(p.du, p.dv))
-@@ -587,8 +678,12 @@ impl<'t, 'ir> Carrier<'t, 'ir> {
+@@ -587,8 +705,12 @@ impl<'t, 'ir> Carrier<'t, 'ir> {
          } else {
              MISS_RATIO
          };
@@ -960,7 +1004,7 @@ index 9565acb479..6999b5472b 100644
                  if let Some(again) = project(Some(start))? {
                      if gap(again)? < gap(found)? {
                          found = again;
-@@ -658,7 +753,11 @@ impl<'t, 'ir> Carrier<'t, 'ir> {
+@@ -658,7 +780,17 @@ impl<'t, 'ir> Carrier<'t, 'ir> {
          steps: u8,
          point: Point3,
      ) -> Result<Option<Uv>, Refusal> {
@@ -969,11 +1013,17 @@ index 9565acb479..6999b5472b 100644
 +        if let Some(grid) = self.grids.borrow().iter().find(|grid| grid.0 == steps && grid.1 == domain) {
 +            return Ok(nearest_of(&grid.2, point));
 +        }
++        let surface = &self.evaluator.surface().id;
++        if let Some(grid) = self.shared.and_then(|grids| grids.known(surface, steps, domain)) {
++            let nearest = nearest_of(&grid.2, point);
++            self.grids.borrow_mut().push(grid);
++            return Ok(nearest);
++        }
 +        let mut points = Vec::with_capacity((usize::from(steps) + 1).pow(2));
          for i in 0..=steps {
              for j in 0..=steps {
                  let at = |[low, high]: [f64; 2], step: u8| {
-@@ -674,14 +773,13 @@ impl<'t, 'ir> Carrier<'t, 'ir> {
+@@ -674,14 +806,17 @@ impl<'t, 'ir> Carrier<'t, 'ir> {
                      }
                  }
                  if let Some(on) = self.point(uv)? {
@@ -987,11 +1037,76 @@ index 9565acb479..6999b5472b 100644
          }
 -        Ok(best.map(|(_, uv)| uv))
 +        let nearest = nearest_of(&points, point);
-+        self.grids.borrow_mut().push((steps, domain, points));
++        let grid = (steps, domain, Arc::new(points));
++        if let Some(grids) = self.shared {
++            grids.keep(surface, &grid);
++        }
++        self.grids.borrow_mut().push(grid);
 +        Ok(nearest)
      }
  
      pub(crate) fn project(&self, point: Point3, seed: Uv) -> Result<Option<Uv>, Refusal> {
+@@ -729,14 +864,15 @@ impl<'t, 'ir> Carrier<'t, 'ir> {
+         if let Some(kappa) = self.analytic_curvature(axis, uv) {
+             return Ok(kappa);
+         }
++        // (Away from the nearer side of the surface. The normal here is known.)
+         let step = span * CURVATURE_STEP;
+-        let (mut before, mut after) = (uv, uv);
+-        before[axis] -= step;
+-        after[axis] += step;
+-        let (Some(first), Some(second)) = (self.normal(before)?, self.normal(after)?) else {
++        let inwards = self.domain.is_some_and(|domain| uv[axis] + step > domain[axis][1]);
++        let mut beside = uv;
++        beside[axis] += if inwards { -step } else { step };
++        let (Some(first), Some(second)) = (self.normal(uv)?, self.normal(beside)?) else {
+             return Ok(0.0);
+         };
+-        let length = 2.0 * step * scale;
++        let length = step * scale;
+         if length.partial_cmp(&0.0) != Some(std::cmp::Ordering::Greater) {
+             return Ok(0.0);
+         }
+diff --git a/crates/cadmpeg-tessellate/src/surface/tests.rs b/crates/cadmpeg-tessellate/src/surface/tests.rs
+index abb7b825f2..147c2811dd 100644
+--- a/crates/cadmpeg-tessellate/src/surface/tests.rs
++++ b/crates/cadmpeg-tessellate/src/surface/tests.rs
+@@ -591,3 +591,35 @@ fn a_vertex_blend_carrier_sets_canonical_domain_and_inverts_edges() {
+         );
+     }
+ }
++
++#[test]
++fn faces_of_one_surface_share_what_is_found_of_it() {
++    use cadmpeg_core::decode::WorkBudget;
++    use cadmpeg_ir::index::ModelIndex;
++    use cadmpeg_ir::math::Point3;
++
++    let (ir, id) = swept(true);
++    let index = ModelIndex::new_model_only(&ir);
++    let grids = super::Grids::default();
++    let domain = [[0.0, 1.0], [0.0, 1.0]];
++    let point = Point3::new(4.9, 1.0, 1.1);
++    let asked = |shared, work: &WorkBudget, domain| {
++        let mut carrier =
++            super::Carrier::new(&index, work, EvaluationAdmission::Standard, &id).unwrap();
++        carrier.shared = shared;
++        carrier.nearest_grid_point(domain, 8, point).unwrap()
++    };
++    let (first, second, other) =
++        (WorkBudget::new(10_000), WorkBudget::new(10_000), WorkBudget::new(10_000));
++    let alone = asked(None, &WorkBudget::new(10_000), domain);
++    assert!(alone.is_some());
++    assert_eq!(asked(Some(&grids), &first, domain), alone);
++    assert_eq!(asked(Some(&grids), &second, domain), alone);
++    assert_eq!(grids.0.lock().unwrap().len(), 1);
++    // Another part of it is not taken for the same.
++    let part = [[0.0, 0.5], [0.0, 1.0]];
++    assert_eq!(
++        asked(Some(&grids), &other, part),
++        asked(None, &WorkBudget::new(10_000), part)
++    );
++}
 diff --git a/crates/cadmpeg-tessellate/src/triangulate.rs b/crates/cadmpeg-tessellate/src/triangulate.rs
 index a42c99bcb2..57a0138d96 100644
 --- a/crates/cadmpeg-tessellate/src/triangulate.rs

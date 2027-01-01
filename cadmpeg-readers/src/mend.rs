@@ -168,7 +168,7 @@ impl Run<'_> {
         if point(from)?.distance(self.ends[0]) > off || point(to)?.distance(self.ends[1]) > off {
             return None;
         }
-        let line = self.halved(self.ends, (from, to), &mut |from, to, _, _| {
+        let line = self.halved(self.ends, (from, to), &|_, _, _, _| false, &mut |from, to, _, _| {
             let middle = f64::midpoint(*from, *to);
             Some((middle, point(middle)?))
         })?;
@@ -189,7 +189,7 @@ impl Run<'_> {
         let mut at = [[Point2 { u: 0.0, v: 0.0 }; 2]; 2];
         for (place, at) in places.iter_mut().zip(&mut at) {
             for (at, point) in at.iter_mut().zip(self.ends) {
-                *at = place.corner(point).or_else(|| place.found(point))?;
+                *at = place.end(point)?;
             }
         }
         // Most run along a side of a spline, as a blend's do.
@@ -214,12 +214,14 @@ impl Run<'_> {
             }
         }
         let mut line = vec![start];
-        let mut from = [at[0][0], at[1][0]];
+        let there = |places: &[Place; 2], at: [Point2; 2]| Meets { at, way: places[0].out(at[0]).zip(places[1].out(at[1])).and_then(|(n, m)| way(n, m)) };
+        let mut from = there(places, [at[0][0], at[1][0]]);
         for (k, point) in self.between.iter().copied().chain([end]).enumerate() {
             let to = if k == self.between.len() { [at[0][1], at[1][1]] } else {
-                let mut on = |k: usize| places[k].near(point, Some(from[k])).filter(|(_, foot, _)| foot.distance(point) <= ENDS).map(|(at, ..)| at).or_else(|| places[k].found(point));
+                let mut on = |k: usize| places[k].near(point, Some(from.at[k])).filter(|(_, foot, _)| foot.distance(point) <= ENDS).map(|(at, ..)| at).or_else(|| places[k].found(point));
                 [on(0)?, on(1)?]
             };
+            let to = there(places, to);
             let last = line[line.len() - 1];
             line.extend(self.piece(places, [last, point], [from, to])?.into_iter().skip(1));
             from = to;
@@ -228,10 +230,10 @@ impl Run<'_> {
     }
 
     /// The same between two points not far apart, and where they are on each.
-    fn piece(&self, places: &mut [Place; 2], ends: [Point3; 2], [from, to]: [[Point2; 2]; 2]) -> Option<Vec<Point3>> {
+    fn piece(&self, places: &mut [Place; 2], ends: [Point3; 2], [from, to]: [Meets; 2]) -> Option<Vec<Point3>> {
         let reach = ends[0].distance(ends[1]);
-        self.halved(ends, (from, to), &mut |from, to, a, b| {
-            let mut seeds = [blend(from[0], to[0], 0.5), blend(from[1], to[1], 0.5)];
+        self.halved(ends, (from, to), &|from, to, a, b| self.straight(from, to, a, b), &mut |from, to, a, b| {
+            let mut seeds = [blend(from.at[0], to.at[0], 0.5), blend(from.at[1], to.at[1], 0.5)];
             let middle = Point3::new(f64::midpoint(a.x, b.x), f64::midpoint(a.y, b.y), f64::midpoint(a.z, b.z));
             let mut point = middle;
             let mut off_by = f64::INFINITY;
@@ -253,7 +255,7 @@ impl Run<'_> {
                 }
                 if smooth || far <= self.near * share || (far <= ENDS * share && far > off_by * 0.7) {
                     // (No further off than the ends are apart, or it is another place.)
-                    return (point.distance(middle) <= reach).then_some((seeds, point));
+                    return (point.distance(middle) <= reach).then_some((Meets { at: seeds, way: way(n, m) }, point));
                 }
                 off_by = far;
                 // Where the planes that touch both there meet. (Where one face runs
@@ -269,12 +271,28 @@ impl Run<'_> {
         })
     }
 
+    /// Whether where two faces meet runs so straight from one place to another
+    /// that there is no need to look half way: the way it goes at each says how
+    /// far it can bend between them. (That look takes longest of all, and most
+    /// find nothing.)
+    fn straight(&self, from: &Meets, to: &Meets, a: Point3, b: Point3) -> bool {
+        let (Some(one), Some(other)) = (from.way, to.way) else { return false };
+        let along = b.vector_from(a);
+        let far = along.norm();
+        let off = |way: Vector3| way.cross(along).norm() / far;
+        // (Ends that lean away by as much as this are an arc of four times that
+        // over its length high.)
+        let lean = off(one).max(off(other));
+        one.dot(along) * other.dot(along) > 0.0 && lean * far / 4.0 <= self.fineness * SEEN && lean * 2.0 <= COARSE
+    }
+
     /// A line from end to end, halved by what `middle` gives between two places
-    /// for as long as it bends.
-    fn halved<T>(&self, ends: [Point3; 2], (from, to): (T, T), middle: &mut impl FnMut(&T, &T, Point3, Point3) -> Option<(T, Point3)>) -> Option<Vec<Point3>> {
-        fn halve<T>(run: &Run, (from, a): (&T, Point3), (to, b): (&T, Point3), depth: u32, middle: &mut impl FnMut(&T, &T, Point3, Point3) -> Option<(T, Point3)>, out: &mut Vec<Point3>) -> Option<()> {
+    /// for as long as it bends, which it doesn't where `straight` says so.
+    fn halved<T>(&self, ends: [Point3; 2], (from, to): (T, T), straight: &impl Fn(&T, &T, Point3, Point3) -> bool, middle: &mut impl FnMut(&T, &T, Point3, Point3) -> Option<(T, Point3)>) -> Option<Vec<Point3>> {
+        #[allow(clippy::too_many_arguments)]
+        fn halve<T>(run: &Run, (from, a): (&T, Point3), (to, b): (&T, Point3), depth: u32, straight: &impl Fn(&T, &T, Point3, Point3) -> bool, middle: &mut impl FnMut(&T, &T, Point3, Point3) -> Option<(T, Point3)>, out: &mut Vec<Point3>) -> Option<()> {
             let far = a.distance(b);
-            if far > run.near && depth < MOST {
+            if far > run.near && depth < MOST && !(depth >= run.least && straight(from, to, a, b)) {
                 let (at, point) = middle(from, to, a, b)?;
                 let bend = point.distance(Point3::new(f64::midpoint(a.x, b.x), f64::midpoint(a.y, b.y), f64::midpoint(a.z, b.z)));
                 // (An arc turns by about eight times its height over its length.)
@@ -282,10 +300,10 @@ impl Run<'_> {
                 let bends = bend > run.fineness || turn > if bend > run.fineness * SEEN { TURN } else { COARSE };
                 if depth < run.least || bends {
                     let before = out.len();
-                    halve(run, (from, a), (&at, point), depth + 1, middle, out)?;
+                    halve(run, (from, a), (&at, point), depth + 1, straight, middle, out)?;
                     let place = out.len();
                     out.push(point);
-                    halve(run, (&at, point), (to, b), depth + 1, middle, out)?;
+                    halve(run, (&at, point), (to, b), depth + 1, straight, middle, out)?;
                     // (One that was only looked at, and found straight.)
                     if !bends && out.len() == before + 1 {
                         out.remove(place);
@@ -295,10 +313,25 @@ impl Run<'_> {
             Some(())
         }
         let mut out = vec![ends[0]];
-        halve(self, (&from, ends[0]), (&to, ends[1]), 0, middle, &mut out)?;
+        halve(self, (&from, ends[0]), (&to, ends[1]), 0, straight, middle, &mut out)?;
         out.push(ends[1]);
         Some(out)
     }
+}
+
+/// A place where two faces meet: where it is on each, and which way they do
+/// there, if they don't just touch.
+#[derive(Clone, Copy)]
+struct Meets {
+    at: [Point2; 2],
+    way: Option<Vector3>,
+}
+
+/// The way that two faces meet, by what is out of each.
+fn way(n: Vector3, m: Vector3) -> Option<Vector3> {
+    let way = n.cross(m);
+    let sine = way.norm();
+    (sine >= SMOOTH).then(|| Vector3::new(way.x / sine, way.y / sine, way.z / sine))
 }
 
 /// How far a point is from a line.
@@ -324,11 +357,13 @@ struct Place<'a> {
     index: &'a ModelIndex<'a>,
     number: usize,
     spline: Option<Spline<'a>>,
+    /// Where on it the ends of edges were found: each is the end of another too.
+    ends: HashMap<[u64; 3], Option<Point2>>,
 }
 
 impl<'a> Place<'a> {
     fn new(index: &'a ModelIndex<'a>, number: usize) -> Self {
-        let mut place = Self { index, number, spline: None };
+        let mut place = Self { index, number, spline: None, ends: HashMap::new() };
         if let Some(SolvedSurfaceGeometry::Nurbs(spline)) = place.geometry().solved() {
             place.spline = Some((spline, NurbsSurfaceNearPointCache::new(spline), Vec::new(), OnceCell::new()));
             if let Some([[u0, u1], [v0, v1]]) = place.spans() {
@@ -361,6 +396,26 @@ impl<'a> Place<'a> {
         let near = self.spline.as_ref()?.2.iter().filter(|(_, corner)| corner.distance(point) <= ENDS / 10.0).collect::<Vec<_>>();
         // (One that is several is where the spline closes.)
         if let [(at, _)] = near.as_slice() { Some(*at) } else { None }
+    }
+
+    /// The same for an edge's end, wherever it is.
+    fn end(&mut self, point: Point3) -> Option<Point2> {
+        let key = [point.x, point.y, point.z].map(f64::to_bits);
+        if let Some(known) = self.ends.get(&key) {
+            return *known;
+        }
+        let at = self.corner(point).or_else(|| self.found(point));
+        self.ends.insert(key, at);
+        at
+    }
+
+    /// Which way is out of it at a place.
+    fn out(&self, at: Point2) -> Option<Vector3> {
+        let id = &self.index.ir().geometry.surfaces[self.number].id;
+        let there = model_surface_partials_by_id(EvaluationAdmission::Standard, self.index, id, at.u, at.v).ok()?;
+        let normal = there.du.get().cross(there.dv.get());
+        let by = 1.0 / normal.norm();
+        by.is_finite().then(|| Vector3::new(normal.x * by, normal.y * by, normal.z * by))
     }
 
     /// Where on it that point is, if it is there at all.
@@ -410,6 +465,7 @@ impl<'a> Place<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::f64::consts::PI;
     use cadmpeg_ir::geometry::analytic::{CylinderSurface, PlaneSurface};
     use cadmpeg_ir::geometry::Surface;
     use cadmpeg_ir::ids::SurfaceId;
@@ -437,6 +493,25 @@ mod tests {
         assert!(line.windows(2).all(|two| two[0].distance(two[1]) < 1.0));
         // One end that isn't on both leaves it unknown.
         assert!(run(Point3::new(0.0, 5.0, 3.0)).is_none());
+    }
+
+    #[test]
+    fn looks_half_way_only_where_an_edge_can_bend() {
+        let (a, b) = (Point3::new(0.0, 0.0, 0.0), Point3::new(2.0, 0.0, 0.0));
+        let run = Run { near: 0.001, fineness: 0.02, least: LEAST, last: false, ends: [a, b], between: &[] };
+        let nowhere = [Point2 { u: 0.0, v: 0.0 }; 2];
+        let by = |turn: f64| Meets { at: nowhere, way: Some(Vector3::new(turn.cos(), turn.sin(), 0.0)) };
+        // Straight, whichever way round the two faces are.
+        assert!(run.straight(&by(0.0), &by(0.0), a, b));
+        assert!(run.straight(&by(PI), &by(PI), a, b));
+        // An arc, one that can have gone round, and one that isn't known.
+        assert!(!run.straight(&by(0.2), &by(-0.2), a, b));
+        assert!(!run.straight(&by(0.0), &by(PI), a, b));
+        assert!(!run.straight(&by(0.0), &Meets { at: nowhere, way: None }, a, b));
+        // One that only just leans could still be a long way off if it is long.
+        let far = Point3::new(2000.0, 0.0, 0.0);
+        assert!(run.straight(&by(0.001), &by(-0.001), a, b));
+        assert!(!run.straight(&by(0.001), &by(-0.001), a, far));
     }
 
     #[test]
