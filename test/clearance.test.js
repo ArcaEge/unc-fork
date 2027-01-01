@@ -313,6 +313,36 @@ test('colours end where the gap does, however coarsely a part is drawn or cut up
     near(measure.surfaceArea(Float32Array.from(touching)), 1.6 * Math.PI, 0.05);
 });
 
+test('a part that is a little way into another touches it only along the edges of that', async () => {
+    const steps = [-5e-4, 5e-4, 0.0095, 0.0295, 0.0495];
+    // A bar that lies in a plate, 0.002 deep, along its whole length and a bit askew.
+    const [radius, deep, length] = [0.5, 0.002, 2];
+    const [c, s] = [Math.cos(0.3), Math.sin(0.3)];
+    const lying = [-s, c, 0, 0, 0, 0, 1, 0, c, s, 0, 0, 0, 0, radius - deep, 1];
+    // How far from its middle line the plate is as near as that.
+    const out = (gap) => Math.sqrt((radius + gap) ** 2 - (radius - deep) ** 2);
+    const [inner, outer] = [out(-5e-4), out(5e-4)];
+    for (const detail of [0.05, 0.1, 0.2]) {
+        for await (const { found } of measure.clearances([[{ ...peg(radius, { n: 40 }), matrix: lying }], [box([-3, -3, -1], [3, 3, 0])]], { within: 0.0495, steps, detail })) {
+            const { points, gaps } = found.close[1];
+            const colours = { in: [], touching: [] };
+            for (let t = 0; t < gaps.length; t += 3) {
+                const gap = (gaps[t] + gaps[t + 1] + gaps[t + 2]) / 3;
+                if (gap < 5e-4) colours[gap < -5e-4 ? 'in' : 'touching'].push(...points.subarray(t * 3, t * 3 + 9));
+            }
+            const area = (corners) => measure.surfaceArea(Float32Array.from(corners));
+            near(area(colours.in), 2 * inner * length, 0.01);
+            near(area(colours.touching), 2 * (outer - inner) * length, 0.01);
+            // (Near the bar's ends, the nearest way out of it is through those.)
+            for (let k = 0; k < colours.touching.length; k += 3) {
+                const [x, y] = colours.touching.slice(k, k + 2);
+                const [across, along] = [Math.abs(c * y - s * x), Math.abs(c * x + s * y)];
+                assert.ok(along > length / 2 - 0.01 || (across > inner - 0.002 && across < outer + 0.002), `${across} from the middle at ${along}, with ${detail}`);
+            }
+        }
+    }
+});
+
 test('a countersink drawn from rim to rim is a cone, not the ball through both rims', () => {
     // From 0.5 to 1 wide over 0.5, and a screw's head 0.01 above it all round.
     const cone = (r0, r1, z0, z1, flip) => { const pieces = strip(ring(24, r0, z0), ring(24, r1, z1)); return flip ? back(pieces) : pieces; };
